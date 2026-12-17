@@ -8,7 +8,7 @@ Run [OpenCode](https://opencode.ai) (terminal version) in a Docker container tha
 - **Private search**: a local SearXNG is wired in as an MCP server; OpenCode's built-in websearch (Exa) is denied.
 - **Java ready**: JDK 25, Maven (uses the project's `mvnw` when present), and jdtls as language server.
 - **Testcontainers**: containers the agent starts run inside a separate `docker:dind` daemon, not on your host.
-- **Commit, no push**: git name and email come from your host config; pushing is left to you.
+- **Commit, no push**: git name and email come from your host config; pushing is left to you. `.git/config` and the git hooks are read-only in the container, so the agent cannot plant code that git on your host would run.
 - **VS Code as editor**: when `code` is on your host `PATH`, OpenCode's external editor (`/editor`) opens in VS Code on the host; close the tab to send the text back.
 
 ## Requirements
@@ -61,6 +61,8 @@ Container state (sessions, caches, Maven repository) lives in `~/.local/share/op
 ## Security notes
 
 - The host Docker socket is never mounted; otherwise the agent could start a container with your whole home folder.
+- Git on the host runs code from `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases, filters) and from hooks. Those are mounted read-only: `.git/config`, `.git/hooks` and a `core.hooksPath` inside the project (e.g. husky). Commits work; git commands that write config (`git remote add`, `git config`) fail in the container, run them on the host.
+- Other files your host tools execute are still writable: `mvnw` and `.mvn/`, `.envrc`, `.vscode/tasks.json`, `.idea/` run configurations, `package.json` scripts. Review agent changes to those before running them on the host.
 - `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit what the VM sees in Docker Desktop under **Settings → Resources → File sharing**: remove `/Users` and add only
   - the folder with your projects (and this repo, which holds `opencode.json` and `searxng/`), e.g. `~/code`
   - `~/.config/opencode` (for `agents/`)

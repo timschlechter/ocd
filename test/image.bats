@@ -64,3 +64,26 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   [ "$status" -eq 0 ]
   [ "$(cat "$TMP/note.txt")" = "$(printf 'original\nedited on host')" ]
 }
+
+@test "git guard: agent can commit but not change .git/config or hooks" {
+  source "$ROOT/ocd"
+  p="$TMP/proj"
+  git init -q "$p"
+  echo hi > "$p/a.txt"
+  mounts=(-v "$p:/work")
+  while IFS= read -r m; do mounts+=(-v "$m:/work/${m#"$p"/}:ro"); done < <(ocd_git_guard "$p")
+  run docker run --rm "${mounts[@]}" -w /work \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
+    -e GIT_AUTHOR_NAME=t -e GIT_AUTHOR_EMAIL=t@example.test \
+    -e GIT_COMMITTER_NAME=t -e GIT_COMMITTER_EMAIL=t@example.test \
+    --entrypoint sh "$IMAGE" -c '
+      git add a.txt && git commit -qm first && echo COMMIT_OK
+      git config core.fsmonitor "touch /tmp/pwned" 2>/dev/null || echo CONFIG_BLOCKED
+      echo "#!/bin/sh" > .git/hooks/pre-commit 2>/dev/null || echo HOOK_BLOCKED'
+  [[ "$output" == *COMMIT_OK* ]]
+  [[ "$output" == *CONFIG_BLOCKED* ]]
+  [[ "$output" == *HOOK_BLOCKED* ]]
+  [ -z "$(git -C "$p" config --get core.fsmonitor || true)" ]
+  [ ! -e "$p/.git/hooks/pre-commit" ]
+  [ "$(git -C "$p" log --oneline | wc -l | tr -d ' ')" = "1" ]
+}

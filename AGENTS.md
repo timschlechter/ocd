@@ -11,7 +11,7 @@ Every change must keep these true:
 - The container sees only the project folder (`/work`) plus the explicit mounts in `ocd`. Never mount the host Docker socket, `$HOME`, `~/.ssh` or the host `~/.m2` (settings.xml may hold passwords).
 - Web search goes only through the local SearXNG (`mcp.searxng`); OpenCode's `websearch` (Exa) stays denied.
 - Java works: JDK 25, Maven (prefers the project's `mvnw`), jdtls as LSP, Testcontainers via the `dind` service.
-- Commit inside the container is fine; push is not possible (no SSH keys).
+- Commit inside the container is fine; push is not possible (no SSH keys). Nothing the agent writes may run on the host: `.git/config`, `.git/hooks` and an in-project `core.hooksPath` stay read-only (`ocd_git_guard`).
 - No browser automation in the container (it would drive the real browser with all logins).
 
 ## Layout
@@ -34,6 +34,7 @@ The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.confi
 - **Stack**: edit `compose.yml`. Every start runs `docker compose up -d`, which recreates changed services. Keep project name `ocd` so the `dind-data` volume survives.
 - **Container config**: `opencode.json` is generated once, then patched idempotently with jq in section 3 (each patch first checks with `jq -e` whether it is needed). Add new adjustments the same way; never overwrite the user's edits to that file. Handle both config shapes: v1 `permission` object/string and v2 `permissions` array.
 - **Mounts/env**: section 4. The host's `~/.config/opencode/agents` (ro) and `~/.local/share/opencode/auth.json` are mounted; XDG dirs point to `/oc/config`, `/oc/data`, `/oc/cache`. Git name/email come from `git -C <project> config`, so `includeIf` rules on the host apply.
+- **Git guard** (`ocd_git_guard`, section 4): prints host paths to mount read-only over `/work`: `.git/config`, `.git/hooks` (created if missing), and `core.hooksPath` when it points inside the project. Skipped for worktrees (`.git` file). Git commands that write config fail in the container; that is intended.
 - **VS Code bridge** (section 4, only when `code` is on the host `PATH`): `EDITOR`/`VISUAL=ocd-editor` in the container. A background loop on the host watches `~/.local/share/opencode-docker/edit/<pid>` (mounted at `/oc/edit`), keeps `.alive` fresh, opens `<name>` with `code --wait` when `<name>.req` appears and writes `<name>.done` afterwards. `ocd-editor` refuses to start, or gives up, when `.alive` is older than ~6 s. Because of this loop `ocd` no longer `exec`s `docker run`; an EXIT trap stops the loop and removes the folder. The host side must only ever open regular, non-symlink files inside that folder: the container controls its contents.
 
 ## Gotchas (learned the hard way)

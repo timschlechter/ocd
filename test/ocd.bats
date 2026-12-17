@@ -171,3 +171,52 @@ wait_for() {  # wait_for <file>, up to 5 s
   [ "$(stat -f %Sm -t %Y "$TMP/target")" = "2000" ]
   rm -rf "$d"; wait "$pid"
 }
+
+# ---------- .git guard ----------
+
+new_repo() {  # new_repo <dir>
+  git init -q "$1"
+  git -C "$1" config user.name test
+  git -C "$1" config user.email test@example.test
+}
+
+@test "git guard: nothing for a folder without .git" {
+  run ocd_git_guard "$TMP"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "git guard: config and hooks, hooks created when missing" {
+  new_repo "$TMP/p"
+  rm -rf "$TMP/p/.git/hooks"
+  run ocd_git_guard "$TMP/p"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$TMP/p/.git/config" ]
+  [ "${lines[1]}" = "$TMP/p/.git/hooks" ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ -d "$TMP/p/.git/hooks" ]
+}
+
+@test "git guard: a hooksPath inside the project is protected too" {
+  new_repo "$TMP/p"
+  mkdir -p "$TMP/p/.husky/_"
+  git -C "$TMP/p" config core.hooksPath .husky/_
+  run ocd_git_guard "$TMP/p"
+  [ "${lines[2]}" = "$TMP/p/.husky/_" ]
+}
+
+@test "git guard: a hooksPath outside the project is ignored" {
+  new_repo "$TMP/p"
+  mkdir -p "$TMP/elsewhere"
+  git -C "$TMP/p" config core.hooksPath "$TMP/elsewhere"
+  run ocd_git_guard "$TMP/p"
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "git guard: a worktree (.git file) is skipped" {
+  new_repo "$TMP/p"
+  echo "gitdir: /somewhere" > "$TMP/w.git"
+  mkdir "$TMP/w"; mv "$TMP/w.git" "$TMP/w/.git"
+  run ocd_git_guard "$TMP/w"
+  [ -z "$output" ]
+}

@@ -95,6 +95,28 @@ ocd_patch_config() {
   fi
 }
 
+# Paths in a project's .git that git on the host executes or obeys: .git/config
+# (core.fsmonitor, core.hooksPath, aliases, filters...), .git/hooks, and a hooksPath
+# inside the project (e.g. husky). Mounted read-only, the agent can still commit but
+# cannot plant code that runs on the host the next time you use git there.
+# Prints one host path per line; creates .git/hooks if missing so it can be mounted.
+ocd_git_guard() {
+  local project="$1" hp
+  [[ -d "$project/.git" ]] || return 0
+  [[ -f "$project/.git/config" ]] && echo "$project/.git/config"
+  mkdir -p "$project/.git/hooks"
+  echo "$project/.git/hooks"
+  hp="$(git -C "$project" config --local core.hooksPath 2>/dev/null || true)"
+  if [[ -n "$hp" ]]; then
+    [[ "$hp" == /* ]] || hp="$project/$hp"
+    if [[ -d "$hp" ]]; then
+      hp="$(cd "$hp" && pwd)"
+      [[ "$hp" == "$project"/* && "$hp" != "$project/.git/hooks" ]] && echo "$hp"
+    fi
+  fi
+  return 0
+}
+
 # Editor bridge, host side. The container (ocd-editor) drops a copy plus <name>.req
 # in the folder; we run `code --wait` on it and write <name>.done once the tab is closed.
 # Keeps <folder>/.alive fresh; stops when the folder is gone.
@@ -234,6 +256,12 @@ YAML
     [[ -n "$GN" ]] && GIT_ENV+=(-e "GIT_AUTHOR_NAME=$GN" -e "GIT_COMMITTER_NAME=$GN")
     [[ -n "$GE" ]] && GIT_ENV+=(-e "GIT_AUTHOR_EMAIL=$GE" -e "GIT_COMMITTER_EMAIL=$GE")
   fi
+
+  # Read-only .git/config and hooks, so git on the host never runs code the agent planted
+  local p
+  while IFS= read -r p; do
+    MOUNTS+=(-v "$p:/work/${p#"$PROJECT"/}:ro")
+  done < <(ocd_git_guard "$PROJECT")
 
   # Warn when the git dir lies outside the project folder (repo higher up, or a worktree)
   if command -v git >/dev/null && git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
