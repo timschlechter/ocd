@@ -59,6 +59,21 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
+@test "project check refuses home, its ancestors, its dot folders and symlinks to them" {
+  HOME="$TMP/home"; mkdir -p "$HOME/.ssh" "$HOME/project"
+  ln -s "$HOME/.ssh" "$TMP/sshlink"
+  run ocd_check_project "$HOME"                # the home folder itself
+  [ "$status" -eq 1 ]
+  run ocd_check_project "$HOME/.ssh"           # a dot folder
+  [ "$status" -eq 1 ]
+  run ocd_check_project "$TMP/sshlink"         # a symlink to a dot folder
+  [ "$status" -eq 1 ]
+  run ocd_check_project "$(dirname "$HOME")"   # an ancestor of home
+  [ "$status" -eq 1 ]
+  run ocd_check_project "$HOME/project"        # a normal project stays allowed
+  [ "$status" -eq 0 ]
+}
+
 @test "image hash changes when any file in image/ changes" {
   cp -R "$ROOT/image" "$TMP/image"
   before="$(ocd_image_hash "$TMP/image")"

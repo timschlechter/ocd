@@ -49,9 +49,14 @@ ocd_remove_old_images() {
   docker image prune -f --filter label=ocd.hash >/dev/null
 }
 
-# Refuse project folders that would expose far too much.
+# Refuse project folders that would expose far too much: the home folder
+# itself, any of its ancestors (/Users), its dot folders (~/.ssh, ~/.m2) and
+# the filesystem root. Symlinks are resolved first, so a link that points at
+# a sensitive folder is caught too.
 ocd_check_project() {
-  if [[ "$1" == "$HOME" || "$1" == "/" ]]; then
+  local p
+  p="$(cd "$1" 2>/dev/null && pwd -P)" || p="$1"
+  if [[ "$p" == "$HOME" || "$p" == "/" || "$HOME" == "$p"/* || "$p" == "$HOME"/.* ]]; then
     echo "Refusing: $1 is too broad as a project folder." >&2
     return 1
   fi
