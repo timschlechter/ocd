@@ -47,7 +47,7 @@ The first run builds the image (a few minutes) and starts the background stack. 
 | --- | --- |
 | `ocd` | The launcher script. |
 | `compose.yml` | Background stack on network `ocd-net`: `searxng`, `mcp-searxng` (MCP over HTTP), `dind`. |
-| `image/Dockerfile` | Image `ocd-opencode:latest`: JDK 25, Maven, jdtls, OpenCode 2. Rebuilt automatically when it or `image/mvn` changes. |
+| `image/Dockerfile` | Image `ocd-opencode:latest`: JDK 25, Maven, jdtls, OpenCode 2, python-pptx. Rebuilt automatically when any file in `image/` changes. |
 | `image/mvn` | Maven wrapper that prefers the project's `mvnw`. |
 | `image/ocd-editor` | `$EDITOR` inside the container; hands the file to VS Code on the host. |
 | `opencode.json` | Container config, generated on first run from your host config (not in git). |
