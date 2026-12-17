@@ -60,6 +60,8 @@ test/run --all    # plus integration tests against ocd-opencode:latest (skipped 
 
 Unit tests source `ocd` and call the `ocd_*` functions directly: config patching (v1 and v2 shapes, idempotence, websearch deny, autoupdate, share, JSONC left alone), host config and auth copy, project refusal, image hash, symlink resolution, git guard, and the editor bridge with a fake `code` (including the symlink refusals). Some run the whole script with a fake `docker` that only logs calls: `--prune`, `--rebuild`, Docker not running, stack start failing, missing project folder. Integration tests check the image contents, the `mvn` wrapper, the git guard and an editor round trip through a real container. New logic in `ocd` goes into an `ocd_*` function with a test; `main` only wires them together.
 
+Inside an `ocd` session on this repo, `test/run` works too (the image has `bats`, `jq`, `shellcheck`); integration tests skip there because the container has no Docker CLI.
+
 Also cheap: `docker compose -f compose.yml config --quiet`.
 
 A real `ocd` start is interactive and restarts changed stack services; leave it to the user unless asked.

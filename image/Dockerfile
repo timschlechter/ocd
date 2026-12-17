@@ -2,9 +2,11 @@
 # ocd rebuilds it when any file in image/ changes (hash in label ocd.hash).
 FROM eclipse-temurin:25-jdk
 
+# bats, jq and shellcheck: so the test suite of ocd itself (test/run) also runs in here
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       curl ca-certificates git python3 ripgrep unzip \
+      bats jq shellcheck \
  && rm -rf /var/lib/apt/lists/*
 
 # Maven (downloaded separately, so no second JDK comes along)

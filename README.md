@@ -81,6 +81,8 @@ test/run          # unit tests, no Docker needed
 test/run --all    # plus integration tests against the built image
 ```
 
+The image ships `bats`, `jq` and `shellcheck`, so the unit tests also run inside an `ocd` session on this repo; the integration tests are skipped there (no Docker CLI in the container).
+
 ## License
 
 [MIT](LICENSE)
