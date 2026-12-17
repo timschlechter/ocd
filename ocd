@@ -409,6 +409,7 @@ YAML
     ocd_clean_stale_edit "$STATE"
     EDIT="$STATE/edit/$$"
     mkdir -p "$EDIT"
+    : > "$EDIT/.alive"   # fresh at once, so a concurrent ocd does not clean this folder as stale
     ocd_bridge_loop "$EDIT" </dev/null &
     BRIDGE_PID=$!
     disown "$BRIDGE_PID"   # no "Terminated" message on exit
