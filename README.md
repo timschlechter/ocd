@@ -81,7 +81,7 @@ test/run          # unit tests, no Docker needed
 test/run --all    # plus integration tests against the built image
 ```
 
-The image ships `bats`, `jq` and `shellcheck`, so the unit tests also run inside an `ocd` session on this repo; the integration tests are skipped there (no Docker CLI in the container).
+The image ships `bats`, `jq`, `shellcheck` and the Docker CLI, so `test/run --all` also works inside an `ocd` session on this repo. There Docker is the private `dind`: the first `--all` builds the image inside dind (a few minutes; kept until `ocd --prune`), and temp files go to `/ocd-shared`, a volume dind sees at the same path, so the tests' bind mounts work.
 
 ## License
 

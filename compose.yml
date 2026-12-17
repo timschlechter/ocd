@@ -34,9 +34,12 @@ services:
     command: ["--host=tcp://0.0.0.0:2375"]
     volumes:
       - dind-data:/var/lib/docker    # pulled images (MongoDB etc.) are kept
+      - ocd-shared:/ocd-shared       # same path in the OpenCode container: bind mounts from there work in dind
 
 volumes:
   dind-data:
+  ocd-shared:
+    name: ocd-shared                 # fixed name, ocd mounts it into the OpenCode container
 
 networks:
   default:

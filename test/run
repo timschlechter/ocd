@@ -2,13 +2,36 @@
 # Run the test suite.
 #   test/run         unit tests (fast, no Docker)
 #   test/run --all   unit tests + integration tests against the built image
+#
+# Inside an ocd session (on this repo) Docker means dind. Then:
+#  - temp files go to /ocd-shared, which dind sees at the same path, so the
+#    bind mounts in the integration tests are not empty;
+#  - --all first builds ocd-opencode:latest inside dind when it is missing or
+#    outdated (a few minutes the first time; kept in dind until `ocd --prune`).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 command -v bats >/dev/null || { echo "bats not found: brew install bats-core" >&2; exit 1; }
 command -v jq   >/dev/null || { echo "jq not found: brew install jq" >&2; exit 1; }
 
+in_ocd() { [[ -d /ocd-shared && "${DOCKER_HOST:-}" == tcp://dind:* ]]; }
+
+if in_ocd; then
+  export TMPDIR=/ocd-shared/tmp
+  mkdir -p "$TMPDIR"
+fi
+
 if [[ "${1:-}" == "--all" ]]; then
+  if in_ocd && docker info >/dev/null 2>&1; then
+    # shellcheck disable=SC1091  # sourced for ocd_image_hash
+    source ../ocd
+    image="${OPENCODE_IMAGE:-ocd-opencode:latest}"
+    hash="$(ocd_image_hash ../image)"
+    if [[ "$(docker image inspect -f '{{ index .Config.Labels "ocd.hash" }}' "$image" 2>/dev/null || true)" != "$hash" ]]; then
+      echo "Building $image inside dind for the integration tests (takes a few minutes the first time)..." >&2
+      docker build -q --label "ocd.hash=$hash" -t "$image" ../image >&2
+    fi
+  fi
   exec bats ocd.bats image.bats
 fi
 exec bats ocd.bats

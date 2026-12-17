@@ -60,7 +60,9 @@ test/run --all    # plus integration tests against ocd-opencode:latest (skipped 
 
 Unit tests source `ocd` and call the `ocd_*` functions directly: config patching (v1 and v2 shapes, idempotence, websearch deny, autoupdate, share, JSONC left alone), host config and auth copy, project refusal (home, ancestors, dot folders, symlinks), image hash (dotfiles, subfolders), symlink resolution, git guard, stale bridge-folder cleanup, and the editor bridge with a fake `code` (including the symlink refusals). Some run the whole script with a fake `docker` that only logs calls: `--prune` (incl. waiting for a cold `dind`), `--stop`, `--rebuild`, Docker not running, stack start failing, missing project folder. Integration tests check the image contents, the `mvn` wrapper, the git guard and an editor round trip through a real container. New logic in `ocd` goes into an `ocd_*` function with a test; `main` only wires them together.
 
-Inside an `ocd` session on this repo, `test/run` works too (the image has `bats`, `jq`, `shellcheck`); integration tests skip there because the container has no Docker CLI.
+Inside an `ocd` session on this repo, `test/run --all` works too: the image has `bats`, `jq`, `shellcheck` and the Docker CLI (talks to `dind` via `DOCKER_HOST`). `test/run` detects that (`/ocd-shared` + `DOCKER_HOST=tcp://dind:*`), puts `TMPDIR` in `/ocd-shared` and builds `ocd-opencode:latest` inside dind when missing or outdated.
+
+Bind mounts from the OpenCode container into dind only work for paths under `/ocd-shared` (volume `ocd-shared`, mounted at the same path in both). `/work` does not exist in dind; this is also why Testcontainers file binds from the project fail (open item).
 
 Also cheap: `docker compose -f compose.yml config --quiet`.
 

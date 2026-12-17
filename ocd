@@ -356,6 +356,7 @@ YAML
     -v "$STATE/data:/oc/data/opencode"
     -v "$STATE/cache:/oc/cache"
     -v "$STATE/m2:/root/.m2"
+    -v ocd-shared:/ocd-shared   # also in dind at the same path: put files here to bind-mount them into dind containers
     -v "$DCFG:/oc/config/opencode/opencode.json:ro"
   )
   [[ -d "$CFG/agents" ]]     && MOUNTS+=(-v "$CFG/agents:/oc/config/opencode/agents:ro")

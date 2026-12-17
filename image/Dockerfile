@@ -29,6 +29,11 @@ RUN mkdir -p /opt/jdtls \
 RUN curl -fsSL https://opencode.ai/v2/install | bash \
  && ln -s /root/.opencode/bin/opencode /usr/local/bin/opencode
 
+# Docker CLI (+ buildx), talking to dind through DOCKER_HOST, so `test/run --all` works in here.
+# Adds no access: the container could already reach dind's API on ocd-net.
+COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+
 # $EDITOR: opens files in VS Code on the host through the bridge in ocd
 COPY ocd-editor /usr/local/bin/ocd-editor
 RUN chmod +x /usr/local/bin/ocd-editor
