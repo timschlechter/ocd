@@ -66,6 +66,7 @@ ocd_copy_host_config() {
 #  - remove local MCP servers (host commands do not work in the container)
 #  - add SearXNG as remote MCP server, deny the built-in websearch (Exa)
 #  - enable jdtls as LSP
+#  - turn off autoupdate (unless set)
 ocd_patch_config() {
   local cfg="$1" tmp
   if ! command -v jq >/dev/null; then
@@ -105,6 +106,18 @@ ocd_patch_config() {
     ' "$cfg" > "$tmp"; then
       mv "$tmp" "$cfg"
       echo "Enabled LSP with jdtls in $cfg" >&2
+    else
+      rm -f "$tmp"
+    fi
+  fi
+
+  # Self-updates land in /root/.opencode, which is not persisted: lost on restart.
+  # Update through `ocd --rebuild` instead. Only set when the key is absent.
+  if ! jq -e 'has("autoupdate")' "$cfg" >/dev/null 2>&1; then
+    tmp="$(mktemp)"
+    if jq '.autoupdate = false' "$cfg" > "$tmp"; then
+      mv "$tmp" "$cfg"
+      echo "Turned off autoupdate in $cfg (update with ocd --rebuild)" >&2
     else
       rm -f "$tmp"
     fi

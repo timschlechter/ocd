@@ -105,6 +105,18 @@ JSON
   cmp "$TMP/first.json" "$TMP/c.json"
 }
 
+@test "patch: autoupdate is turned off when not set" {
+  echo '{}' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -r '.autoupdate' "$TMP/c.json")" = "false" ]
+}
+
+@test "patch: an existing autoupdate value is kept" {
+  echo '{ "autoupdate": "notify" }' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -r '.autoupdate' "$TMP/c.json")" = "notify" ]
+}
+
 @test "patch: unparseable config is left alone with a warning" {
   printf '{ // comment\n "a": 1 }\n' > "$TMP/c.json"
   cp "$TMP/c.json" "$TMP/orig.json"
