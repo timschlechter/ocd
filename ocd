@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# ocd: start OpenCode in Docker, opgesloten in één projectmap,
-#      met zoeken via een eigen SearXNG in plaats van externe providers.
+# ocd: run OpenCode in Docker, confined to one project folder,
+#      with search through a private SearXNG instead of external providers.
 #
-# Gebruik: ocd [projectmap] [extra opencode-args]
-#   ocd                 -> huidige map
-#   ocd ~/dev/mijnapp   -> die map
-#   ocd --stop          -> SearXNG-stack stoppen
-#   ocd --rebuild       -> eigen image opnieuw bouwen (nieuwste OpenCode en jdtls)
+# Usage: ocd [project folder] [extra opencode args]
+#   ocd                 -> current folder
+#   ocd ~/dev/myapp     -> that folder
+#   ocd --stop          -> stop the background stack
+#   ocd --rebuild       -> rebuild the image (latest OpenCode and jdtls)
 #
-# Bestanden naast dit script:
-#   compose.yml             SearXNG + MCP-brug + eigen Docker-daemon (op de achtergrond)
-#   image/Dockerfile, mvn   eigen image: JDK 25 + jdtls (Java language server) + OpenCode
-#   searxng/settings.yml    SearXNG-config (JSON-API aan), eerste keer aangemaakt, niet in git
-#   opencode.json           container-config voor OpenCode, eerste keer aangemaakt, niet in git
+# Files next to this script:
+#   compose.yml             SearXNG + MCP bridge + private Docker daemon (background)
+#   image/                  image: JDK 25 + jdtls (Java language server) + OpenCode
+#   searxng/settings.yml    SearXNG config (JSON API on), created on first run, not in git
+#   opencode.json           OpenCode container config, created on first run, not in git
 set -euo pipefail
 
 IMAGE="${OPENCODE_IMAGE:-ocd-opencode:latest}"
@@ -22,17 +22,17 @@ while [[ -L "$SRC" ]]; do
   [[ "$T" == /* ]] && SRC="$T" || SRC="$(dirname "$SRC")/$T"
 done
 DDIR="$(cd "$(dirname "$SRC")" && pwd)"
-OLD="$HOME/.config/opencode-docker"     # vroegere plek, alleen nog voor overzetten
+OLD="$HOME/.config/opencode-docker"     # former location, only used for migration
 COMPOSE="$DDIR/compose.yml"
 NET="ocd-net"
 
-# ---------- 1. SearXNG-stack ----------
+# ---------- 1. Background stack ----------
 mkdir -p "$DDIR/searxng"
 
 if [[ ! -f "$DDIR/searxng/settings.yml" ]]; then
   if [[ -f "$OLD/searxng/settings.yml" ]]; then
     cp "$OLD/searxng/settings.yml" "$DDIR/searxng/settings.yml"
-    echo "Overgezet: $OLD/searxng/settings.yml -> $DDIR/searxng/" >&2
+    echo "Migrated: $OLD/searxng/settings.yml -> $DDIR/searxng/" >&2
   else
     cat > "$DDIR/searxng/settings.yml" <<YAML
 use_default_settings: true
@@ -45,7 +45,7 @@ search:
     - html
     - json
 YAML
-    echo "Aangemaakt: $DDIR/searxng/settings.yml" >&2
+    echo "Created: $DDIR/searxng/settings.yml" >&2
   fi
 fi
 
@@ -54,11 +54,11 @@ if [[ "${1:-}" == "--stop" ]]; then
   exit 0
 fi
 
-# Stack starten (doet niets als hij al draait; past gewijzigde compose.yml toe)
+# Start the stack (no-op when running; applies changes to compose.yml)
 docker compose -f "$COMPOSE" up -d --quiet-pull >/dev/null 2>&1
 
-# ---------- 1b. Eigen image met JDK 25 + jdtls ----------
-# Hash van image/ als label: verandert er een bestand, dan wordt opnieuw gebouwd.
+# ---------- 1b. Image with JDK 25 + jdtls ----------
+# Hash of image/ as a label: when any file changes, the image is rebuilt.
 IMG_HASH="$(cat "$DDIR"/image/* | shasum | cut -c1-12)"
 
 if [[ "${1:-}" == "--rebuild" ]]; then
@@ -69,12 +69,12 @@ fi
 if [[ "$IMAGE" == "ocd-opencode:latest" ]]; then
   CUR="$(docker image inspect -f '{{ index .Config.Labels "ocd.hash" }}' "$IMAGE" 2>/dev/null || true)"
   if [[ "$CUR" != "$IMG_HASH" ]]; then
-    echo "Image $IMAGE bouwen (image/ gewijzigd of nog niet gebouwd, duurt een paar minuten)..." >&2
+    echo "Building image $IMAGE (image/ changed or not built yet, takes a few minutes)..." >&2
     docker build --label "ocd.hash=$IMG_HASH" -t "$IMAGE" "$DDIR/image" >&2
   fi
 fi
 
-# ---------- 2. Projectmap bepalen ----------
+# ---------- 2. Project folder ----------
 if [[ $# -gt 0 && -d "$1" ]]; then
   PROJECT="$(cd "$1" && pwd)"
   shift
@@ -83,38 +83,38 @@ else
 fi
 
 if [[ "$PROJECT" == "$HOME" || "$PROJECT" == "/" ]]; then
-  echo "Weiger: $PROJECT is te breed als projectmap." >&2
+  echo "Refusing: $PROJECT is too broad as a project folder." >&2
   exit 1
 fi
 
-# ---------- 3. Container-config voor OpenCode ----------
+# ---------- 3. OpenCode container config ----------
 CFG="$HOME/.config/opencode"
 DATA="$HOME/.local/share/opencode"
 DCFG="$DDIR/opencode.json"
 
-# Eenmalig: kopie van je normale config, localhost -> host.docker.internal (Ollama)
+# Once: copy of your regular config, localhost -> host.docker.internal (Ollama)
 if [[ ! -f "$DCFG" ]]; then
   if [[ -f "$OLD/opencode.json" ]]; then
     cp "$OLD/opencode.json" "$DCFG"
-    echo "Overgezet: $OLD/opencode.json -> $DCFG" >&2
+    echo "Migrated: $OLD/opencode.json -> $DCFG" >&2
   elif [[ -f "$CFG/opencode.json" ]]; then
     sed -E 's#(https?://)(localhost|127\.0\.0\.1)#\1host.docker.internal#g' \
       "$CFG/opencode.json" > "$DCFG"
   else
     echo '{ "$schema": "https://opencode.ai/config.json" }' > "$DCFG"
   fi
-  echo "Aangemaakt: $DCFG" >&2
+  echo "Created: $DCFG" >&2
 fi
 
-# SearXNG als MCP-server toevoegen en ingebouwde websearch (Exa) uitzetten,
-# als dat nog niet in de container-config staat
+# Add SearXNG as MCP server and turn off the built-in websearch (Exa),
+# unless the container config already has that
 if command -v jq >/dev/null; then
   if ! jq -e '.mcp.searxng.type == "remote"
        and ([.mcp[] | select(type == "object" and (.type == "local" or has("command")))] | length == 0)' \
        "$DCFG" >/dev/null 2>&1; then
     tmp="$(mktemp)"
     if jq '
-      # Lokale MCP-servers van je Mac (npx, ~/.local/bin/...) werken niet in de container: verwijderen
+      # Local MCP servers from the host (npx, ~/.local/bin/...) do not work in the container: remove them
       (if (.mcp | type) == "object" then
          .mcp |= with_entries(select((.value | type) != "object" or ((.value.type != "local") and ((.value | has("command")) | not))))
        else . end)
@@ -127,14 +127,14 @@ if command -v jq >/dev/null; then
         end
     ' "$DCFG" > "$tmp"; then
       mv "$tmp" "$DCFG"
-      echo "SearXNG toegevoegd aan $DCFG, websearch (Exa) uitgezet" >&2
+      echo "Added SearXNG to $DCFG, turned off websearch (Exa)" >&2
     else
       rm -f "$tmp"
-      echo "Let op: kon $DCFG niet aanpassen (JSONC met commentaar?). Doe het handmatig." >&2
+      echo "Warning: could not update $DCFG (JSONC with comments?). Edit it by hand." >&2
     fi
   fi
 
-  # LSP aanzetten met jdtls uit de image (Java)
+  # Enable LSP with jdtls from the image (Java)
   if ! jq -e '.lsp.jdtls.command' "$DCFG" >/dev/null 2>&1; then
     tmp="$(mktemp)"
     if jq '
@@ -142,16 +142,16 @@ if command -v jq >/dev/null; then
       | .lsp.jdtls = { "command": ["jdtls"], "extensions": [".java"] }
     ' "$DCFG" > "$tmp"; then
       mv "$tmp" "$DCFG"
-      echo "LSP met jdtls aangezet in $DCFG" >&2
+      echo "Enabled LSP with jdtls in $DCFG" >&2
     else
       rm -f "$tmp"
     fi
   fi
 else
-  echo "Let op: jq niet gevonden, SearXNG en LSP niet automatisch aan de config toegevoegd." >&2
+  echo "Warning: jq not found, SearXNG and LSP not added to the config automatically." >&2
 fi
 
-# ---------- 4. OpenCode starten ----------
+# ---------- 4. Start OpenCode ----------
 STATE="$HOME/.local/share/opencode-docker"
 mkdir -p "$STATE/data" "$STATE/cache" "$STATE/m2"
 
@@ -165,8 +165,8 @@ MOUNTS=(
 [[ -d "$CFG/agents" ]]     && MOUNTS+=(-v "$CFG/agents:/oc/config/opencode/agents:ro")
 [[ -f "$DATA/auth.json" ]] && MOUNTS+=(-v "$DATA/auth.json:/oc/data/opencode/auth.json")
 
-# Git: je naam en e-mail van de Mac meegeven (geen SSH-sleutels: pushen doe je zelf op de Mac).
-# safe.directory voorkomt "dubious ownership", omdat /work van een andere gebruiker is.
+# Git: pass your name and email from the host (no SSH keys: you push from the host yourself).
+# safe.directory avoids "dubious ownership", because /work is owned by another user.
 GIT_ENV=(
   -e GIT_CONFIG_COUNT=1
   -e GIT_CONFIG_KEY_0=safe.directory
@@ -179,18 +179,18 @@ if command -v git >/dev/null; then
   [[ -n "$GE" ]] && GIT_ENV+=(-e "GIT_AUTHOR_EMAIL=$GE" -e "GIT_COMMITTER_EMAIL=$GE")
 fi
 
-# Waarschuwen als de git-map buiten de projectmap ligt (repo hoger op, of een worktree)
+# Warn when the git dir lies outside the project folder (repo higher up, or a worktree)
 if command -v git >/dev/null && git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
   TOP="$(git -C "$PROJECT" rev-parse --show-toplevel)"
   if [[ "$TOP" != "$PROJECT" || -f "$PROJECT/.git" ]]; then
-    echo "Let op: de git-repo staat niet (helemaal) in $PROJECT, git werkt in de container dan niet." >&2
-    echo "        Start ocd vanuit $TOP, of gebruik een gewone clone in plaats van een worktree." >&2
+    echo "Warning: the git repo is not (fully) inside $PROJECT, so git won't work in the container." >&2
+    echo "         Start ocd from $TOP, or use a regular clone instead of a worktree." >&2
   fi
 fi
 
-# Editor-brug: $EDITOR in de container (ocd-editor) opent bestanden in VS Code op de Mac.
-# Per sessie een eigen map; de container legt er een kopie plus <naam>.req neer,
-# wij openen `code --wait` en zetten <naam>.done terug als het tabblad dicht is.
+# Editor bridge: $EDITOR in the container (ocd-editor) opens files in VS Code on the host.
+# One folder per session; the container drops a copy plus <name>.req there,
+# we run `code --wait` and write <name>.done once the tab is closed.
 EDITOR_ENV=()
 BRIDGE_PID=""
 if command -v code >/dev/null; then
@@ -199,13 +199,13 @@ if command -v code >/dev/null; then
   (
     while :; do
       [[ -d "$EDIT" ]] || exit 0
-      [[ -L "$EDIT/.alive" ]] && rm -f "$EDIT/.alive"   # nooit via een symlink iets op de Mac aanraken
+      [[ -L "$EDIT/.alive" ]] && rm -f "$EDIT/.alive"   # never touch anything on the host through a symlink
       touch "$EDIT/.alive"
       for req in "$EDIT"/*.req; do
         [[ -f "$req" && ! -L "$req" ]] || continue
         f="${req%.req}"
         rm -f "$req"
-        # alleen gewone bestanden in deze map, geen symlinks naar elders op de Mac
+        # only regular files in this folder, no symlinks to elsewhere on the host
         [[ -f "$f" && ! -L "$f" && "$(dirname "$f")" == "$EDIT" ]] || { touch "$f.done"; continue; }
         ( code --wait "$f" >/dev/null 2>&1; touch "$f.done" 2>/dev/null ) &
       done
@@ -213,7 +213,7 @@ if command -v code >/dev/null; then
     done
   ) </dev/null &
   BRIDGE_PID=$!
-  disown "$BRIDGE_PID"   # geen "Terminated"-melding bij afsluiten
+  disown "$BRIDGE_PID"   # no "Terminated" message on exit
   trap 'kill "$BRIDGE_PID" 2>/dev/null; rm -rf "$EDIT"' EXIT
   MOUNTS+=(-v "$EDIT:/oc/edit")
   EDITOR_ENV=(-e EDITOR=ocd-editor -e VISUAL=ocd-editor)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Zoek vanaf de huidige map omhoog (tot /work) naar een mvnw en gebruik die.
+# Search from the current folder up to /work for an mvnw and use it.
 if [ -z "$OCD_IN_MVNW" ]; then
   d="$PWD"
   while :; do

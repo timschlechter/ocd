@@ -58,7 +58,7 @@ A real `ocd` start is interactive and restarts changed stack services; leave it 
 
 ## Conventions
 
-- Docs (README, AGENTS.md) in English. Comments and messages inside `ocd` are in Dutch; keep that.
+- Everything in English: docs, comments and messages in scripts.
 - Branch `main`, no remote yet. Never push.
 - Commit messages: no `Co-Authored-By` trailer.
 

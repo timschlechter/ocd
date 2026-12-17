@@ -1,5 +1,5 @@
-# Achtergrond-stack voor ocd: SearXNG + MCP-brug + eigen Docker-daemon.
-# ocd start hem met `docker compose up -d`; wijzigingen hier worden dan vanzelf toegepast.
+# Background stack for ocd: SearXNG + MCP bridge + private Docker daemon.
+# ocd starts it with `docker compose up -d`, which applies changes made here.
 name: ocd
 services:
   searxng:
@@ -10,7 +10,7 @@ services:
     environment:
       - SEARXNG_BASE_URL=http://localhost:8888/
     ports:
-      - "127.0.0.1:8888:8080"   # zelf zoeken in je browser: http://localhost:8888
+      - "127.0.0.1:8888:8080"   # search yourself in a browser: http://localhost:8888
 
   mcp-searxng:
     image: isokoliuk/mcp-searxng:latest
@@ -18,22 +18,22 @@ services:
     environment:
       - SEARXNG_URL=http://searxng:8080
       - MCP_HTTP_PORT=3000
-      - MCP_HTTP_HOST=0.0.0.0                       # standaard alleen 127.0.0.1 in de container
+      - MCP_HTTP_HOST=0.0.0.0                       # defaults to 127.0.0.1 only inside the container
       - MCP_HTTP_ALLOWED_HOSTS=mcp-searxng:3000,mcp-searxng
     depends_on:
       - searxng
 
-  # Eigen Docker-daemon voor Testcontainers (Docker-in-Docker).
-  # Containers die de agent start, draaien hierbinnen en zien niets van je Mac.
+  # Private Docker daemon for Testcontainers (Docker-in-Docker).
+  # Containers the agent starts run in here and see nothing of the host.
   dind:
     image: docker:dind
     restart: unless-stopped
     privileged: true
     environment:
-      - DOCKER_TLS_CERTDIR=          # geen TLS: alleen bereikbaar op het interne ocd-net
+      - DOCKER_TLS_CERTDIR=          # no TLS: only reachable on the internal ocd-net
     command: ["--host=tcp://0.0.0.0:2375"]
     volumes:
-      - dind-data:/var/lib/docker    # gedownloade images (MongoDB e.d.) blijven bewaard
+      - dind-data:/var/lib/docker    # pulled images (MongoDB etc.) are kept
 
 volumes:
   dind-data:
