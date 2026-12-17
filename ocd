@@ -67,6 +67,7 @@ ocd_copy_host_config() {
 #  - add SearXNG as remote MCP server, deny the built-in websearch (Exa)
 #  - enable jdtls as LSP
 #  - turn off autoupdate (unless set)
+#  - turn off session sharing (public links on opencode.ai) when not set
 ocd_patch_config() {
   local cfg="$1" tmp
   if ! command -v jq >/dev/null; then
@@ -118,6 +119,17 @@ ocd_patch_config() {
     if jq '.autoupdate = false' "$cfg" > "$tmp"; then
       mv "$tmp" "$cfg"
       echo "Turned off autoupdate in $cfg (update with ocd --rebuild)" >&2
+    else
+      rm -f "$tmp"
+    fi
+  fi
+
+  # No public share links on opencode.ai, unless the user chose a value themselves
+  if ! jq -e 'has("share")' "$cfg" >/dev/null 2>&1; then
+    tmp="$(mktemp)"
+    if jq '.share = "disabled"' "$cfg" > "$tmp"; then
+      mv "$tmp" "$cfg"
+      echo "Turned off session sharing in $cfg" >&2
     else
       rm -f "$tmp"
     fi

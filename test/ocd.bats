@@ -117,6 +117,18 @@ JSON
   [ "$(jq -r '.autoupdate' "$TMP/c.json")" = "notify" ]
 }
 
+@test "patch: session sharing is turned off when not set" {
+  echo '{}' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -r '.share' "$TMP/c.json")" = "disabled" ]
+}
+
+@test "patch: an explicit share setting is kept" {
+  echo '{ "share": "manual" }' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -r '.share' "$TMP/c.json")" = "manual" ]
+}
+
 @test "patch: unparseable config is left alone with a warning" {
   printf '{ // comment\n "a": 1 }\n' > "$TMP/c.json"
   cp "$TMP/c.json" "$TMP/orig.json"
