@@ -33,6 +33,24 @@ RUN mkdir -p /opt/jdtls \
 RUN curl -fsSL https://opencode.ai/v2/install | bash \
  && ln -s /root/.opencode/bin/opencode /usr/local/bin/opencode
 
+# RTK: compacts shell-command output before the model sees it (fewer tokens).
+# Static musl binary, checksum-verified; telemetry is off unless opted in.
+# Its OpenCode plugin goes in the container config dir (XDG_CONFIG_HOME=/oc/config
+# in ocd); only opencode.json and agents/ are mounted over it, so plugins/ stays.
+# `rtk init` always writes to ~/.config and exits non-zero because it does not
+# register a Claude Code hook (not wanted here); the mv fails if the plugin is missing.
+RUN arch="$(uname -m)" \
+ && f="rtk-${arch}-unknown-linux-musl.tar.gz" \
+ && cd /tmp \
+ && curl -fsSLO "https://github.com/rtk-ai/rtk/releases/latest/download/$f" \
+ && curl -fsSL https://github.com/rtk-ai/rtk/releases/latest/download/checksums.txt | grep " $f\$" | sha256sum -c - \
+ && tar -xzf "$f" -C /usr/local/bin rtk \
+ && rm "$f" \
+ && { rtk init -g --opencode --hook-only </dev/null >/dev/null 2>&1 || true; } \
+ && mkdir -p /oc/config/opencode/plugins \
+ && mv /root/.config/opencode/plugins/rtk.ts /oc/config/opencode/plugins/rtk.ts \
+ && rm -rf /root/.claude
+
 # Docker CLI (+ buildx), talking to dind through DOCKER_HOST, so `test/run --all` works in here.
 # Adds no access: the container could already reach dind's API on ocd-net.
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker

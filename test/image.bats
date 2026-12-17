@@ -31,6 +31,13 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   [[ "$output" == *"/usr/local/bin/ocd-editor"* ]]
 }
 
+@test "image has rtk with its OpenCode plugin, and rtk rewrites a command" {
+  run in_image 'rtk --version && test -f /oc/config/opencode/plugins/rtk.ts && rtk hook opencode "git status"'
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == rtk\ * ]]
+  [[ "$output" == *'"command"'*'rtk git status'* ]]
+}
+
 @test "image can import python-pptx" {
   run in_image 'python3 -c "import pptx; print(pptx.__version__)"'
   [ "$status" -eq 0 ]
