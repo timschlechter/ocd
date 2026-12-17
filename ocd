@@ -86,8 +86,23 @@ ocd_copy_host_auth() {
 #  - turn off session sharing (public links on opencode.ai) when not set
 #  - add the DCP plugin (pinned) when no DCP entry is present
 OCD_DCP_PLUGIN="@tarquinen/opencode-dcp@3.2.2"   # bump by hand after checking the release
+# Apply one jq edit to the config: the filter writes to a temp file and only
+# moves into place when jq succeeded, so a failed edit can never leave a
+# half-written config behind. jq options (--arg ...) may come between the
+# config path and the filter. Returns 1 when the filter failed.
+ocd_patch_json() {
+  local cfg="$1"; shift
+  local tmp; tmp="$(mktemp)"
+  if jq "$@" "$cfg" > "$tmp"; then
+    mv "$tmp" "$cfg"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
 ocd_patch_config() {
-  local cfg="$1" tmp
+  local cfg="$1"
   if ! command -v jq >/dev/null; then
     echo "Warning: jq not found, SearXNG and LSP not added to the config automatically." >&2
     return 0
@@ -96,17 +111,14 @@ ocd_patch_config() {
   if ! jq -e '.mcp.searxng.type == "remote"
        and ([.mcp[] | select(type == "object" and (.type == "local" or has("command")))] | length == 0)' \
        "$cfg" >/dev/null 2>&1; then
-    tmp="$(mktemp)"
-    if jq '
+    if ocd_patch_json "$cfg" '
       (if (.mcp | type) == "object" then
          .mcp |= with_entries(select((.value | type) != "object" or ((.value.type != "local") and ((.value | has("command")) | not))))
        else . end)
       | .mcp.searxng = { "type": "remote", "url": "http://mcp-searxng:3000/mcp", "enabled": true }
-    ' "$cfg" > "$tmp"; then
-      mv "$tmp" "$cfg"
+    '; then
       echo "Added SearXNG to $cfg" >&2
     else
-      rm -f "$tmp"
       echo "Warning: could not update $cfg (JSONC with comments?). Edit it by hand." >&2
     fi
   fi
@@ -120,44 +132,32 @@ ocd_patch_config() {
         (.permission.websearch? // "none") == "deny"
       end' \
       "$cfg" >/dev/null 2>&1; then
-    tmp="$(mktemp)"
-    if jq '
+    if ocd_patch_json "$cfg" '
       if has("permissions") then
         .permissions += [ { "action": "websearch", "resource": "*", "effect": "deny" } ]
       else
         (if (.permission | type) == "string" then .permission = { "*": .permission } else . end)
         | .permission.websearch = "deny"
       end
-    ' "$cfg" > "$tmp"; then
-      mv "$tmp" "$cfg"
+    '; then
       echo "Turned off websearch (Exa) in $cfg" >&2
-    else
-      rm -f "$tmp"
     fi
   fi
 
   if ! jq -e '.lsp.jdtls.command' "$cfg" >/dev/null 2>&1; then
-    tmp="$(mktemp)"
-    if jq '
+    if ocd_patch_json "$cfg" '
       (if (.lsp | type) != "object" then .lsp = {} else . end)
       | .lsp.jdtls = { "command": ["jdtls"], "extensions": [".java"] }
-    ' "$cfg" > "$tmp"; then
-      mv "$tmp" "$cfg"
+    '; then
       echo "Enabled LSP with jdtls in $cfg" >&2
-    else
-      rm -f "$tmp"
     fi
   fi
 
   # Self-updates land in /root/.opencode, which is not persisted: lost on restart.
   # Update through `ocd --rebuild` instead. Only set when the key is absent.
   if ! jq -e 'has("autoupdate")' "$cfg" >/dev/null 2>&1; then
-    tmp="$(mktemp)"
-    if jq '.autoupdate = false' "$cfg" > "$tmp"; then
-      mv "$tmp" "$cfg"
+    if ocd_patch_json "$cfg" '.autoupdate = false'; then
       echo "Turned off autoupdate in $cfg (update with ocd --rebuild)" >&2
-    else
-      rm -f "$tmp"
     fi
   fi
 
@@ -167,23 +167,16 @@ ocd_patch_config() {
   # only when no DCP entry is there, so a version the user picked is kept.
   if ! jq -e '[(.plugin // []), (.plugins // [])] | add | any(type == "string" and test("opencode-dcp"))' "$cfg" >/dev/null 2>&1 \
      && jq -e 'type == "object"' "$cfg" >/dev/null 2>&1; then
-    tmp="$(mktemp)"
-    if jq --arg p "$OCD_DCP_PLUGIN" 'if has("plugin") then .plugin += [$p] else .plugins = ((.plugins // []) + [$p]) end' "$cfg" > "$tmp"; then
-      mv "$tmp" "$cfg"
+    # shellcheck disable=SC2016  # $p is a jq variable, bound by --arg below
+    if ocd_patch_json "$cfg" --arg p "$OCD_DCP_PLUGIN" 'if has("plugin") then .plugin += [$p] else .plugins = ((.plugins // []) + [$p]) end'; then
       echo "Added plugin $OCD_DCP_PLUGIN to $cfg" >&2
-    else
-      rm -f "$tmp"
     fi
   fi
 
   # No public share links on opencode.ai, unless the user chose a value themselves
   if ! jq -e 'has("share")' "$cfg" >/dev/null 2>&1; then
-    tmp="$(mktemp)"
-    if jq '.share = "disabled"' "$cfg" > "$tmp"; then
-      mv "$tmp" "$cfg"
+    if ocd_patch_json "$cfg" '.share = "disabled"'; then
       echo "Turned off session sharing in $cfg" >&2
-    else
-      rm -f "$tmp"
     fi
   fi
 }
