@@ -30,7 +30,8 @@ The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.confi
 
 ## Making changes
 
-- **Image**: edit files in `image/`. `ocd` hashes all of them into label `ocd.hash` and rebuilds on the next start when the hash differs. No version markers. `ocd --rebuild` forces `--pull --no-cache` (to pick up the newest OpenCode and jdtls).
+- **Image**: edit files in `image/`. `ocd` hashes all of them into label `ocd.hash` and rebuilds on the next start when the hash differs. No version markers. `ocd --rebuild` also pulls new stack images (`compose pull` + `up -d`), builds with `--pull --no-cache` (newest OpenCode and jdtls) and removes old untagged images with label `ocd.hash` (`ocd_remove_old_images`). Automatic rebuilds remove old images too.
+- **Disk**: `ocd --prune` runs `docker system prune -af --volumes` inside `dind`; images Testcontainers pulled are downloaded again on the next test run.
 - **Stack**: edit `compose.yml`. Every start runs `docker compose up -d`, which recreates changed services. Keep project name `ocd` so the `dind-data` volume survives.
 - **Container config**: `opencode.json` is generated once, then patched idempotently with jq in section 3 (each patch first checks with `jq -e` whether it is needed). Add new adjustments the same way; never overwrite the user's edits to that file. Handle both config shapes: v1 `permission` object/string and v2 `permissions` array.
 - **Mounts/env**: section 4. The host's `~/.config/opencode/agents` (ro) and `~/.local/share/opencode/auth.json` are mounted; XDG dirs point to `/oc/config`, `/oc/data`, `/oc/cache`. Git name/email come from `git -C <project> config`, so `includeIf` rules on the host apply.

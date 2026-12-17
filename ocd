@@ -6,7 +6,10 @@
 #   ocd                 -> current folder
 #   ocd ~/dev/myapp     -> that folder
 #   ocd --stop          -> stop the background stack
-#   ocd --rebuild       -> rebuild the image (latest OpenCode and jdtls)
+#   ocd --rebuild       -> update everything: rebuild the image (latest OpenCode and jdtls),
+#                          pull new stack images, remove old ocd images
+#   ocd --prune         -> free disk space: remove unused images, containers and
+#                          volumes inside dind (Testcontainers leftovers)
 #
 # Files next to this script:
 #   compose.yml             SearXNG + MCP bridge + private Docker daemon (background)
@@ -31,6 +34,11 @@ ocd_dir() {
 # Short hash over all files in an image folder; stored as label ocd.hash.
 ocd_image_hash() {
   cat "$1"/* | shasum | cut -c1-12
+}
+
+# Remove ocd images left untagged by a rebuild (only ours: they carry label ocd.hash).
+ocd_remove_old_images() {
+  docker image prune -f --filter label=ocd.hash >/dev/null
 }
 
 # Refuse project folders that would expose far too much.
@@ -184,8 +192,19 @@ YAML
   # Hash of image/ as a label: when any file changes, the image is rebuilt.
   local IMG_HASH; IMG_HASH="$(ocd_image_hash "$DDIR/image")"
 
+  if [[ "${1:-}" == "--prune" ]]; then
+    echo "Disk usage inside dind before:" >&2
+    docker compose -f "$COMPOSE" exec -T dind docker system df >&2
+    docker compose -f "$COMPOSE" exec -T dind docker system prune -af --volumes >&2
+    exit 0
+  fi
+
   if [[ "${1:-}" == "--rebuild" ]]; then
+    # Stack images use moving tags (latest); `up -d` alone never fetches newer ones.
+    docker compose -f "$COMPOSE" pull
+    docker compose -f "$COMPOSE" up -d
     docker build --pull --no-cache --label "ocd.hash=$IMG_HASH" -t "$IMAGE" "$DDIR/image"
+    ocd_remove_old_images
     exit 0
   fi
 
@@ -195,6 +214,7 @@ YAML
     if [[ "$CUR" != "$IMG_HASH" ]]; then
       echo "Building image $IMAGE (image/ changed or not built yet, takes a few minutes)..." >&2
       docker build --label "ocd.hash=$IMG_HASH" -t "$IMAGE" "$DDIR/image" >&2
+      ocd_remove_old_images
     fi
   fi
 

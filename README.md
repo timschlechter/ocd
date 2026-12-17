@@ -35,10 +35,11 @@ ocd                 # current folder as project
 ocd ~/path/project  # given folder as project
 ocd . debug config  # extra args are passed through to opencode
 ocd --stop          # stop the background stack
-ocd --rebuild       # rebuild the image (latest OpenCode and jdtls)
+ocd --rebuild       # update everything: new OpenCode and jdtls, new stack images
+ocd --prune         # free disk space used by Testcontainers inside dind
 ```
 
-The first run builds the image (a few minutes) and starts the background stack. SearXNG is also available for your own use at http://localhost:8888.
+The first run builds the image (a few minutes) and starts the background stack. Nothing updates by itself: run `ocd --rebuild` now and then (e.g. monthly) and `ocd --prune` when dind takes too much disk space (it keeps every image your tests pulled). SearXNG is also available for your own use at http://localhost:8888.
 
 ## How it works
 

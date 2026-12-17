@@ -220,3 +220,35 @@ new_repo() {  # new_repo <dir>
   run ocd_git_guard "$TMP/w"
   [ -z "$output" ]
 }
+
+# ---------- maintenance options (fake docker that only logs) ----------
+
+fake_docker() {
+  mkdir -p "$TMP/bin"
+  cat > "$TMP/bin/docker" <<SH
+#!/bin/sh
+echo "\$*" >> "$TMP/docker.log"
+SH
+  chmod +x "$TMP/bin/docker"
+}
+
+@test "--prune cleans up inside dind and does not start OpenCode" {
+  fake_docker
+  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" --prune
+  [ "$status" -eq 0 ]
+  grep -q "exec -T dind docker system prune -af --volumes" "$TMP/docker.log"
+  ! grep -q "^run " "$TMP/docker.log"
+  ! grep -q "^build " "$TMP/docker.log"
+}
+
+@test "--rebuild pulls stack images, rebuilds, removes only old ocd images" {
+  fake_docker
+  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" --rebuild
+  [ "$status" -eq 0 ]
+  grep -q "compose -f $ROOT/compose.yml pull" "$TMP/docker.log"
+  grep -q "^build --pull --no-cache --label ocd.hash=" "$TMP/docker.log"
+  grep -q "^image prune -f --filter label=ocd.hash" "$TMP/docker.log"
+  ! grep -q "^run " "$TMP/docker.log"
+  # pull and recreate the stack before building
+  [ "$(grep -n 'compose.* pull' "$TMP/docker.log" | cut -d: -f1)" -lt "$(grep -n '^build ' "$TMP/docker.log" | cut -d: -f1)" ]
+}
