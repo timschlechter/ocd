@@ -157,6 +157,36 @@ JSON
   cmp "$TMP/orig.json" "$TMP/c.json"
 }
 
+@test "patch: SearXNG already present still gets the websearch deny" {
+  cat > "$TMP/c.json" <<'JSON'
+{ "permissions": [],
+  "mcp": { "searxng": { "type": "remote", "url": "http://mcp-searxng:3000/mcp", "enabled": true } } }
+JSON
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq '[.permissions[] | select(.action == "websearch" and .effect == "deny")] | length' "$TMP/c.json")" -eq 1 ]
+}
+
+@test "patch: no second websearch deny when a local MCP server is added later" {
+  cat > "$TMP/c.json" <<'JSON'
+{ "permissions": [ { "action": "websearch", "resource": "*", "effect": "deny" } ],
+  "mcp": { "searxng": { "type": "remote", "url": "http://mcp-searxng:3000/mcp", "enabled": true },
+           "browse": { "type": "local", "command": ["npx", "browse"] } } }
+JSON
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq '[.permissions[] | select(.action == "websearch" and .effect == "deny")] | length' "$TMP/c.json")" -eq 1 ]
+  [ "$(jq '.mcp | has("browse")' "$TMP/c.json")" = "false" ]
+}
+
+@test "patch: an explicit websearch allow becomes deny when SearXNG is present" {
+  cat > "$TMP/c.json" <<'JSON'
+{ "permission": { "websearch": "allow", "*": "ask" },
+  "mcp": { "searxng": { "type": "remote", "url": "http://mcp-searxng:3000/mcp", "enabled": true } } }
+JSON
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -r '.permission.websearch' "$TMP/c.json")" = "deny" ]
+  [ "$(jq -r '.permission["*"]' "$TMP/c.json")" = "ask" ]
+}
+
 # ---------- editor bridge, host side ----------
 
 # Fake `code`: logs the file it was asked to open and appends a line to it.
