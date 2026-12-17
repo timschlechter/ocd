@@ -86,10 +86,8 @@ ocd_copy_host_auth() {
 #  - turn off session sharing (public links on opencode.ai) when not set
 #  - add the DCP plugin (pinned) when no DCP entry is present
 OCD_DCP_PLUGIN="@tarquinen/opencode-dcp@3.2.2"   # bump by hand after checking the release
-# Apply one jq edit to the config: the filter writes to a temp file and only
-# moves into place when jq succeeded, so a failed edit can never leave a
-# half-written config behind. jq options (--arg ...) may come between the
-# config path and the filter. Returns 1 when the filter failed.
+# Apply one jq edit to the config atomically: the temp file moves into place
+# only when jq succeeded. Returns 1 on failure; jq options may precede the filter.
 ocd_patch_json() {
   local cfg="$1"; shift
   local tmp; tmp="$(mktemp)"
@@ -154,7 +152,7 @@ ocd_patch_config() {
   fi
 
   # Self-updates land in /root/.opencode, which is not persisted: lost on restart.
-  # Update through `ocd --rebuild` instead. Only set when the key is absent.
+  # Update through `ocd --rebuild` instead.
   if ! jq -e 'has("autoupdate")' "$cfg" >/dev/null 2>&1; then
     if ocd_patch_json "$cfg" '.autoupdate = false'; then
       echo "Turned off autoupdate in $cfg (update with ocd --rebuild)" >&2
