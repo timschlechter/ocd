@@ -8,76 +8,33 @@
 #   ocd --stop          -> SearXNG-stack stoppen
 #   ocd --rebuild       -> eigen image opnieuw bouwen (nieuwste OpenCode en jdtls)
 #
-# Eerste keer maakt het script alles aan in ~/.config/opencode-docker:
+# Bestanden naast dit script:
 #   compose.yml             SearXNG + MCP-brug + eigen Docker-daemon (op de achtergrond)
-#   searxng/settings.yml    SearXNG-config (JSON-API aan)
-#   opencode.json           container-config voor OpenCode
-#   image/Dockerfile        eigen image: JDK 25 + jdtls (Java language server) + OpenCode
+#   image/Dockerfile, mvn   eigen image: JDK 25 + jdtls (Java language server) + OpenCode
+#   searxng/settings.yml    SearXNG-config (JSON-API aan), eerste keer aangemaakt, niet in git
+#   opencode.json           container-config voor OpenCode, eerste keer aangemaakt, niet in git
 set -euo pipefail
 
 IMAGE="${OPENCODE_IMAGE:-ocd-opencode:latest}"
-DDIR="$HOME/.config/opencode-docker"
+SRC="${BASH_SOURCE[0]}"
+while [[ -L "$SRC" ]]; do
+  T="$(readlink "$SRC")"
+  [[ "$T" == /* ]] && SRC="$T" || SRC="$(dirname "$SRC")/$T"
+done
+DDIR="$(cd "$(dirname "$SRC")" && pwd)"
+OLD="$HOME/.config/opencode-docker"     # vroegere plek, alleen nog voor overzetten
 COMPOSE="$DDIR/compose.yml"
 NET="ocd-net"
 
-# ---------- 1. SearXNG-stack eenmalig aanmaken ----------
+# ---------- 1. SearXNG-stack ----------
 mkdir -p "$DDIR/searxng"
 
-COMPOSE_REV="ocd-compose v2"   # ophogen als compose.yml hieronder verandert
-if ! grep -q "$COMPOSE_REV" "$COMPOSE" 2>/dev/null; then
-  if [[ -f "$COMPOSE" ]]; then
-    docker compose -f "$COMPOSE" down >/dev/null 2>&1 || true
-    mv "$COMPOSE" "$COMPOSE.bak"
-  fi
-  cat > "$COMPOSE" <<'YAML'
-# ocd-compose v2
-name: ocd
-services:
-  searxng:
-    image: searxng/searxng:latest
-    restart: unless-stopped
-    volumes:
-      - ./searxng:/etc/searxng
-    environment:
-      - SEARXNG_BASE_URL=http://localhost:8888/
-    ports:
-      - "127.0.0.1:8888:8080"   # zelf zoeken in je browser: http://localhost:8888
-
-  mcp-searxng:
-    image: isokoliuk/mcp-searxng:latest
-    restart: unless-stopped
-    environment:
-      - SEARXNG_URL=http://searxng:8080
-      - MCP_HTTP_PORT=3000
-      - MCP_HTTP_HOST=0.0.0.0                       # standaard alleen 127.0.0.1 in de container
-      - MCP_HTTP_ALLOWED_HOSTS=mcp-searxng:3000,mcp-searxng
-    depends_on:
-      - searxng
-
-  # Eigen Docker-daemon voor Testcontainers (Docker-in-Docker).
-  # Containers die de agent start, draaien hierbinnen en zien niets van je Mac.
-  dind:
-    image: docker:dind
-    restart: unless-stopped
-    privileged: true
-    environment:
-      - DOCKER_TLS_CERTDIR=          # geen TLS: alleen bereikbaar op het interne ocd-net
-    command: ["--host=tcp://0.0.0.0:2375"]
-    volumes:
-      - dind-data:/var/lib/docker    # gedownloade images (MongoDB e.d.) blijven bewaard
-
-volumes:
-  dind-data:
-
-networks:
-  default:
-    name: ocd-net
-YAML
-  echo "Aangemaakt: $COMPOSE" >&2
-fi
-
 if [[ ! -f "$DDIR/searxng/settings.yml" ]]; then
-  cat > "$DDIR/searxng/settings.yml" <<YAML
+  if [[ -f "$OLD/searxng/settings.yml" ]]; then
+    cp "$OLD/searxng/settings.yml" "$DDIR/searxng/settings.yml"
+    echo "Overgezet: $OLD/searxng/settings.yml -> $DDIR/searxng/" >&2
+  else
+    cat > "$DDIR/searxng/settings.yml" <<YAML
 use_default_settings: true
 server:
   secret_key: "$(openssl rand -hex 32)"
@@ -88,15 +45,8 @@ search:
     - html
     - json
 YAML
-  echo "Aangemaakt: $DDIR/searxng/settings.yml" >&2
-fi
-
-# Oudere compose.yml zonder MCP_HTTP_HOST bijwerken
-if ! grep -q MCP_HTTP_HOST "$COMPOSE"; then
-  sed -i.bak 's#^      - MCP_HTTP_PORT=3000$#      - MCP_HTTP_PORT=3000\
-      - MCP_HTTP_HOST=0.0.0.0\
-      - MCP_HTTP_ALLOWED_HOSTS=mcp-searxng:3000,mcp-searxng#' "$COMPOSE"
-  echo "compose.yml bijgewerkt (MCP_HTTP_HOST)" >&2
+    echo "Aangemaakt: $DDIR/searxng/settings.yml" >&2
+  fi
 fi
 
 if [[ "${1:-}" == "--stop" ]]; then
@@ -104,76 +54,24 @@ if [[ "${1:-}" == "--stop" ]]; then
   exit 0
 fi
 
-# Stack starten (doet niets als hij al draait)
+# Stack starten (doet niets als hij al draait; past gewijzigde compose.yml toe)
 docker compose -f "$COMPOSE" up -d --quiet-pull >/dev/null 2>&1
 
 # ---------- 1b. Eigen image met JDK 25 + jdtls ----------
-mkdir -p "$DDIR/image"
-IMAGE_REV="ocd-image v2"   # ophogen als de Dockerfile hieronder verandert
-
-if ! grep -q "$IMAGE_REV" "$DDIR/image/Dockerfile" 2>/dev/null; then
-  [[ -f "$DDIR/image/Dockerfile" ]] && mv "$DDIR/image/Dockerfile" "$DDIR/image/Dockerfile.bak"
-  cat > "$DDIR/image/Dockerfile" <<'DOCKER'
-# ocd-image v2
-FROM eclipse-temurin:25-jdk
-
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      curl ca-certificates git python3 ripgrep unzip \
- && rm -rf /var/lib/apt/lists/*
-
-# Maven (los gedownload, zodat er geen tweede JDK meekomt)
-ARG MAVEN_VERSION=3.9.16
-RUN mkdir -p /opt/maven \
- && curl -fsSL https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz \
-    | tar -xz -C /opt/maven --strip-components=1
-
-# 'mvn' gebruikt ./mvnw als het project die heeft, anders gewone Maven
-COPY mvn /usr/local/bin/mvn
-RUN chmod +x /usr/local/bin/mvn
-
-# jdtls: Eclipse JDT Language Server (nieuwste snapshot)
-RUN mkdir -p /opt/jdtls \
- && curl -fsSL https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz \
-    | tar -xz -C /opt/jdtls \
- && ln -s /opt/jdtls/bin/jdtls /usr/local/bin/jdtls
-
-# OpenCode
-RUN curl -fsSL https://opencode.ai/install | bash \
- && ln -s /root/.opencode/bin/opencode /usr/local/bin/opencode
-
-WORKDIR /work
-ENTRYPOINT ["opencode"]
-DOCKER
-
-  cat > "$DDIR/image/mvn" <<'SH'
-#!/bin/sh
-# Zoek vanaf de huidige map omhoog (tot /work) naar een mvnw en gebruik die.
-if [ -z "$OCD_IN_MVNW" ]; then
-  d="$PWD"
-  while :; do
-    if [ -f "$d/mvnw" ]; then
-      export OCD_IN_MVNW=1
-      exec sh "$d/mvnw" "$@"
-    fi
-    if [ "$d" = "/work" ] || [ "$d" = "/" ]; then break; fi
-    d="$(dirname "$d")"
-  done
-fi
-exec /opt/maven/bin/mvn "$@"
-SH
-  echo "Dockerfile aangemaakt ($IMAGE_REV), image wordt opnieuw gebouwd" >&2
-  docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
-fi
+# Hash van image/ als label: verandert Dockerfile of mvn, dan wordt opnieuw gebouwd.
+IMG_HASH="$(cat "$DDIR/image/Dockerfile" "$DDIR/image/mvn" | shasum | cut -c1-12)"
 
 if [[ "${1:-}" == "--rebuild" ]]; then
-  docker build --pull --no-cache -t "$IMAGE" "$DDIR/image"
+  docker build --pull --no-cache --label "ocd.hash=$IMG_HASH" -t "$IMAGE" "$DDIR/image"
   exit 0
 fi
 
-if [[ "$IMAGE" == "ocd-opencode:latest" ]] && ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  echo "Image $IMAGE bouwen (eenmalig, duurt een paar minuten)..." >&2
-  docker build -t "$IMAGE" "$DDIR/image" >&2
+if [[ "$IMAGE" == "ocd-opencode:latest" ]]; then
+  CUR="$(docker image inspect -f '{{ index .Config.Labels "ocd.hash" }}' "$IMAGE" 2>/dev/null || true)"
+  if [[ "$CUR" != "$IMG_HASH" ]]; then
+    echo "Image $IMAGE bouwen (image/ gewijzigd of nog niet gebouwd, duurt een paar minuten)..." >&2
+    docker build --label "ocd.hash=$IMG_HASH" -t "$IMAGE" "$DDIR/image" >&2
+  fi
 fi
 
 # ---------- 2. Projectmap bepalen ----------
@@ -196,7 +94,10 @@ DCFG="$DDIR/opencode.json"
 
 # Eenmalig: kopie van je normale config, localhost -> host.docker.internal (Ollama)
 if [[ ! -f "$DCFG" ]]; then
-  if [[ -f "$CFG/opencode.json" ]]; then
+  if [[ -f "$OLD/opencode.json" ]]; then
+    cp "$OLD/opencode.json" "$DCFG"
+    echo "Overgezet: $OLD/opencode.json -> $DCFG" >&2
+  elif [[ -f "$CFG/opencode.json" ]]; then
     sed -E 's#(https?://)(localhost|127\.0\.0\.1)#\1host.docker.internal#g' \
       "$CFG/opencode.json" > "$DCFG"
   else

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Zoek vanaf de huidige map omhoog (tot /work) naar een mvnw en gebruik die.
+if [ -z "$OCD_IN_MVNW" ]; then
+  d="$PWD"
+  while :; do
+    if [ -f "$d/mvnw" ]; then
+      export OCD_IN_MVNW=1
+      exec sh "$d/mvnw" "$@"
+    fi
+    if [ "$d" = "/work" ] || [ "$d" = "/" ]; then break; fi
+    d="$(dirname "$d")"
+  done
+fi
+exec /opt/maven/bin/mvn "$@"

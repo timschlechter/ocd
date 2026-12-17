@@ -19,24 +19,32 @@ ocd --stop          # stop the background stack
 ocd --rebuild       # rebuild the custom image (latest OpenCode and jdtls)
 ```
 
-## What the script creates
+## Files
 
-Everything in `~/.config/opencode-docker/`:
+Everything lives next to the script in this folder (the script resolves its own location, also through a symlink). The folder is on `PATH` via `~/.zshrc`.
 
-- `compose.yml` (version marker `ocd-compose v2`): background stack on network `ocd-net` with
+In git:
+
+- `compose.yml`: background stack (project `ocd`) on network `ocd-net` with
   - `searxng` (port 127.0.0.1:8888 for own use)
   - `mcp-searxng` (isokoliuk/mcp-searxng, HTTP mode on port 3000; `MCP_HTTP_HOST=0.0.0.0` and `MCP_HTTP_ALLOWED_HOSTS` are required, by default it binds only to 127.0.0.1)
   - `dind` (docker:dind, privileged, tcp 2375 without TLS, volume `dind-data`) for Testcontainers
-- `searxng/settings.yml`: JSON API enabled, own secret_key.
-- `image/Dockerfile` (version marker `ocd-image v2`): eclipse-temurin:25-jdk, git, python3, ripgrep, Maven 3.9.16 (downloaded separately, no second JDK), jdtls (latest snapshot), OpenCode via the official install script. Image tag `ocd-opencode:latest`.
+  Every `ocd` start runs `docker compose up -d`, which applies changes to this file.
+- `image/Dockerfile`: eclipse-temurin:25-jdk, git, python3, ripgrep, Maven 3.9.16 (downloaded separately, no second JDK), jdtls (latest snapshot), OpenCode 2 via the official install script at `https://opencode.ai/v2/install` (the plain `/install` only installs OpenCode 1). Image tag `ocd-opencode:latest`.
 - `image/mvn`: wrapper script that searches from the current folder up to `/work` for `mvnw` and uses it; otherwise plain Maven.
+
+The image carries label `ocd.hash` (hash of `image/Dockerfile` + `image/mvn`). When it differs from the files, `ocd` rebuilds the image on start. `ocd --rebuild` always builds with `--pull --no-cache`.
+
+Generated on first run, not in git (`.gitignore`):
+
+- `searxng/settings.yml`: JSON API enabled, own secret_key.
 - `opencode.json`: container config. Copied once from `~/.config/opencode/opencode.json` with localhost/127.0.0.1 replaced by `host.docker.internal` (for Ollama). After that the script adjusts it with jq:
   - local MCP servers (type local or with `command`) are removed, they don't work in the container
   - `mcp.searxng` becomes remote at `http://mcp-searxng:3000/mcp`
   - `websearch` permission set to deny (v1 `permission`, or v2 `permissions` array)
   - `lsp.jdtls` with command `["jdtls"]` (LSP is off by default in OpenCode)
 
-On a new version marker the old file is kept as `.bak` and recreated (compose: stack stopped first; image: rebuilt).
+Earlier versions kept all of this in `~/.config/opencode-docker/` (generated from heredocs, with version markers). If the generated files are missing here, the script copies them over from there once; the old folder can then be deleted.
 
 Container state in `~/.local/share/opencode-docker/` (`data`, `cache`, `m2`), separate from the regular OpenCode data.
 
@@ -59,7 +67,8 @@ Container state in `~/.local/share/opencode-docker/` (`data`, `cache`, `m2`), se
 ## Status and open items
 
 - Tested: bash syntax, jq adjustments on sample configs, the mvn wrapper script, compose YAML. SearXNG works (MCP status Connected).
-- Not tested: the image build, jdtls in the container, Testcontainers via dind.
+- Image build works (OpenCode v2.6.0 on 2026-12-17).
+- Not tested: jdtls in the container, Testcontainers via dind.
 - Resolved: the browse warning appeared because an earlier script version only set local MCP servers to `enabled: false`; newer OpenCode uses `disabled`. They are now removed. Still to confirm that the warning is gone.
 - Possible slow first response: Ollama is loading the model, or jdtls is indexing the project.
 - Set the default model with `"model": "provider/model"` in the container config.
