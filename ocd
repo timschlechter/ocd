@@ -31,9 +31,10 @@ ocd_dir() {
   (cd "$(dirname "$src")" && pwd)
 }
 
-# Short hash over all files in an image folder; stored as label ocd.hash.
+# Short hash over every file in an image folder (names and contents), stored as
+# label ocd.hash; a new dotfile or a file in a subfolder also changes it.
 ocd_image_hash() {
-  cat "$1"/* | shasum | cut -c1-12
+  (cd "$1" && find . -type f -print0 | sort -z | xargs -0 shasum | shasum | cut -c1-12)
 }
 
 # Stop with a clear message when Docker is not reachable (later steps would fail silently).

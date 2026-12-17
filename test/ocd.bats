@@ -82,6 +82,17 @@ teardown() {
   [ "$(ocd_image_hash "$TMP/image")" != "$before" ]
 }
 
+@test "image hash counts dotfiles and files in subfolders" {
+  cp -R "$ROOT/image" "$TMP/image"
+  before="$(ocd_image_hash "$TMP/image")"
+  echo "x" > "$TMP/image/.dockerignore"
+  [ "$(ocd_image_hash "$TMP/image")" != "$before" ]        # a dotfile is counted
+  rm "$TMP/image/.dockerignore"
+  mkdir -p "$TMP/image/sub"
+  echo "y" > "$TMP/image/sub/extra"
+  [ "$(ocd_image_hash "$TMP/image")" != "$before" ]        # a file in a subfolder is counted
+}
+
 @test "host config copy points localhost at host.docker.internal" {
   cat > "$TMP/in.json" <<'JSON'
 { "provider": { "ollama": { "options": { "baseURL": "http://localhost:11434/v1" } },
