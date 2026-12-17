@@ -342,6 +342,27 @@ SH
   ! grep -q "^build " "$TMP/docker.log"
 }
 
+@test "--prune waits for dind to listen after a cold start" {
+  mkdir -p "$TMP/bin"
+  cat > "$TMP/bin/docker" <<SH
+#!/bin/sh
+echo "\$*" >> "$TMP/docker.log"
+case "\$*" in
+  *"exec -T dind docker info"*)
+    n=\$(cat "$TMP/n" 2>/dev/null || echo 0)
+    echo \$((n + 1)) > "$TMP/n"
+    [ "\$n" -ge 1 ] && exit 0
+    exit 1
+    ;;
+esac
+exit 0
+SH
+  chmod +x "$TMP/bin/docker"
+  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" --prune
+  [ "$status" -eq 0 ]
+  grep -q "exec -T dind docker system prune -af --volumes" "$TMP/docker.log"
+}
+
 @test "--stop stops the stack and creates no config files" {
   fake_docker
   cp "$ROOT/ocd" "$TMP/ocd"; chmod +x "$TMP/ocd"
