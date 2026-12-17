@@ -273,6 +273,17 @@ wait_for() {  # wait_for <file>, up to 5 s
   [ -z "$(find "$TMP/target" -newer "$TMP/marker")" ]
 }
 
+@test "stale editor-bridge folders are removed, active ones kept" {
+  d="$TMP/state/edit"
+  mkdir -p "$d/old" "$d/fresh" "$d/noalive"
+  touch -t 200001010000 "$d/old/.alive"   # old -> no live bridge
+  touch "$d/fresh/.alive"                 # fresh -> a session is running
+  ocd_clean_stale_edit "$TMP/state"
+  [ ! -e "$d/old" ]
+  [ -e "$d/fresh" ]
+  [ ! -e "$d/noalive" ]                   # no .alive at all
+}
+
 # ---------- .git guard ----------
 
 new_repo() {  # new_repo <dir>

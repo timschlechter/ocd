@@ -213,6 +213,17 @@ ocd_bridge_loop() {
   done
 }
 
+# Remove editor-bridge folders left behind by a crash or kill -9. A folder is
+# stale when its .alive is missing or older than a few seconds, so no bridge
+# loop is keeping it fresh; folders of running sessions are kept.
+ocd_clean_stale_edit() {
+  local d
+  for d in "$1"/edit/*; do
+    [[ -d "$d" ]] || continue
+    [[ -n "$(find "$d/.alive" -mmin -0.1 2>/dev/null)" ]] || rm -rf "$d"
+  done
+}
+
 # ---------- Main ----------
 
 main() {
@@ -382,6 +393,7 @@ YAML
   # One folder per session, mounted at /oc/edit.
   local EDITOR_ENV=()
   if command -v code >/dev/null; then
+    ocd_clean_stale_edit "$STATE"
     EDIT="$STATE/edit/$$"
     mkdir -p "$EDIT"
     ocd_bridge_loop "$EDIT" </dev/null &
