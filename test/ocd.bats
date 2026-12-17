@@ -342,6 +342,16 @@ SH
   ! grep -q "^build " "$TMP/docker.log"
 }
 
+@test "--stop stops the stack and creates no config files" {
+  fake_docker
+  cp "$ROOT/ocd" "$TMP/ocd"; chmod +x "$TMP/ocd"
+  PATH="$TMP/bin:$PATH" run "$TMP/ocd" --stop
+  [ "$status" -eq 0 ]
+  grep -q "compose -f $TMP/compose.yml down" "$TMP/docker.log"
+  [ ! -e "$TMP/searxng" ]                        # no config files created
+  ! grep -qE "^(build|run|up) " "$TMP/docker.log"
+}
+
 @test "--rebuild pulls stack images, rebuilds, removes only old ocd images" {
   fake_docker
   PATH="$TMP/bin:$PATH" run "$ROOT/ocd" --rebuild

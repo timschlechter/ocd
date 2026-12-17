@@ -226,6 +226,13 @@ main() {
 
   # ---------- 1. Background stack ----------
   ocd_require_docker || exit 1
+
+  # --stop only stops the stack; it must not create any config files first.
+  if [[ "${1:-}" == "--stop" ]]; then
+    docker compose -f "$COMPOSE" down
+    exit 0
+  fi
+
   mkdir -p "$DDIR/searxng"
 
   if [[ ! -f "$DDIR/searxng/settings.yml" ]]; then
@@ -246,11 +253,6 @@ search:
 YAML
       echo "Created: $DDIR/searxng/settings.yml" >&2
     fi
-  fi
-
-  if [[ "${1:-}" == "--stop" ]]; then
-    docker compose -f "$COMPOSE" down
-    exit 0
   fi
 
   # Start the stack (no-op when running; applies changes to compose.yml). Quiet unless it fails.
