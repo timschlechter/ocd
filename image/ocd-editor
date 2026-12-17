@@ -30,11 +30,12 @@ while [ ! -e "$dir/$name.done" ]; do
   sleep 0.3
 done
 
-# Stage the edited copy in a temp file next to the original first, so a failed
-# read can never leave the original empty.
+# Stage the edited copy in a temp file next to the original, then move it over
+# in one step: a failed copy leaves the original untouched, and a kill during
+# the write can never leave it half-written.
 tmp="$(mktemp "$f.XXXXXX")"
-if cp "$dir/$name" "$tmp" && cat "$tmp" > "$f"; then
-  rm -f "$tmp" "$dir/$name" "$dir/$name.req" "$dir/$name.done"
+if cp "$dir/$name" "$tmp" && mv "$tmp" "$f"; then
+  rm -f "$dir/$name" "$dir/$name.req" "$dir/$name.done"
 else
   rm -f "$tmp" "$dir/$name" "$dir/$name.req" "$dir/$name.done"
   echo "ocd-editor: could not read the edited copy, your file is untouched" >&2
