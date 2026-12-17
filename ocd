@@ -55,9 +55,10 @@ ocd_remove_old_images() {
 # the filesystem root. Symlinks are resolved first, so a link that points at
 # a sensitive folder is caught too.
 ocd_check_project() {
-  local p
+  local p h
   p="$(cd "$1" 2>/dev/null && pwd -P)" || p="$1"
-  if [[ "$p" == "$HOME" || "$p" == "/" || "$HOME" == "$p"/* || "$p" == "$HOME"/.* ]]; then
+  h="$(cd "$HOME" 2>/dev/null && pwd -P)" || h="$HOME"   # resolve both: on macOS /var -> /private/var
+  if [[ "$p" == "$h" || "$p" == "/" || "$h" == "$p"/* || "$p" == "$h"/.* ]]; then
     echo "Refusing: $1 is too broad as a project folder." >&2
     return 1
   fi
