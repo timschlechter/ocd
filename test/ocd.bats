@@ -8,6 +8,15 @@ setup() {
   TMP="$BATS_TEST_TMPDIR"
 }
 
+BRIDGE_DIR=""
+BRIDGE_PID=""
+
+teardown() {
+  # A bridge test that fails midway must not leave its loop running.
+  if [[ -n "$BRIDGE_DIR" ]]; then rm -rf "$BRIDGE_DIR"; fi
+  if [[ -n "$BRIDGE_PID" ]]; then wait "$BRIDGE_PID" 2>/dev/null || true; fi
+}
+
 # ---------- static checks ----------
 
 @test "scripts have valid syntax" {
@@ -161,13 +170,13 @@ wait_for() {  # wait_for <file>, up to 5 s
   fake_code
   d="$TMP/edit"; mkdir -p "$d"
   ocd_bridge_loop "$d" </dev/null 3>&- &
-  pid=$!
+  BRIDGE_PID=$!
+  BRIDGE_DIR="$d"
   wait_for "$d/.alive"
   echo "hello" > "$d/note.md"; : > "$d/note.md.req"
   wait_for "$d/note.md.done"
   [ "$(cat "$d/note.md")" = "$(printf 'hello\nedited')" ]
   [ ! -e "$d/note.md.req" ]
-  rm -rf "$d"; wait "$pid"   # loop ends once the folder is gone
 }
 
 @test "bridge: never opens a symlink, still signals done" {
@@ -176,24 +185,25 @@ wait_for() {  # wait_for <file>, up to 5 s
   echo "secret" > "$TMP/host-file"
   ln -s "$TMP/host-file" "$d/evil"
   ocd_bridge_loop "$d" </dev/null 3>&- &
-  pid=$!
+  BRIDGE_PID=$!
+  BRIDGE_DIR="$d"
   : > "$d/evil.req"
   wait_for "$d/evil.done"
   [ ! -e "$TMP/code.log" ]
   [ "$(cat "$TMP/host-file")" = "secret" ]
-  rm -rf "$d"; wait "$pid"
 }
 
 @test "bridge: replaces a symlinked .alive instead of touching its target" {
   d="$TMP/edit"; mkdir -p "$d"
   echo "x" > "$TMP/target"; touch -t 200001010000 "$TMP/target"
+  touch -t 200001010000 "$TMP/marker"   # anything newer than this was touched
   ln -s "$TMP/target" "$d/.alive"
   ocd_bridge_loop "$d" </dev/null 3>&- &
-  pid=$!
+  BRIDGE_PID=$!
+  BRIDGE_DIR="$d"
   sleep 1
   [ ! -L "$d/.alive" ]
-  [ "$(stat -f %Sm -t %Y "$TMP/target")" = "2000" ]
-  rm -rf "$d"; wait "$pid"
+  [ -z "$(find "$TMP/target" -newer "$TMP/marker")" ]
 }
 
 # ---------- .git guard ----------
