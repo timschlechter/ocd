@@ -287,6 +287,14 @@ SH
   [ "$(grep -n 'compose.* pull' "$TMP/docker.log" | cut -d: -f1)" -lt "$(grep -n '^build ' "$TMP/docker.log" | cut -d: -f1)" ]
 }
 
+@test "a missing project folder is refused instead of opening the current one" {
+  fake_docker
+  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" no-such-folder
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no such folder: no-such-folder"* ]]
+  ! grep -q "^run " "$TMP/docker.log"
+}
+
 # ---------- Docker not reachable ----------
 
 @test "Docker not running: clear error, nothing else attempted" {

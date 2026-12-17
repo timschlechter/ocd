@@ -258,6 +258,11 @@ YAML
   fi
 
   # ---------- 2. Project folder ----------
+  if [[ $# -gt 0 && "${1:-}" != -* && ! -d "$1" ]]; then
+    echo "Error: no such folder: $1" >&2
+    exit 1
+  fi
+
   local PROJECT
   if [[ $# -gt 0 && -d "$1" ]]; then
     PROJECT="$(cd "$1" && pwd)"
