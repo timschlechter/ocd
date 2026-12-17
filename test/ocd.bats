@@ -421,6 +421,17 @@ SH
   ! grep -q "^run " "$TMP/docker.log"
 }
 
+@test "a project folder with spaces gets a usable container name" {
+  fake_docker
+  cp "$ROOT/ocd" "$TMP/ocd"; chmod +x "$TMP/ocd"
+  cp -R "$ROOT/image" "$TMP/image"
+  mkdir -p "$TMP/searxng" "$TMP/home/my project"
+  echo "use_default_settings: true" > "$TMP/searxng/settings.yml"
+  HOME="$TMP/home" PATH="$TMP/bin:$PATH" run "$TMP/ocd" "$TMP/home/my project"
+  [ "$status" -eq 0 ]
+  grep -Eq "name opencode-my-project-[0-9]+" "$TMP/docker.log"
+}
+
 # ---------- Docker not reachable ----------
 
 @test "Docker not running: clear error, nothing else attempted" {

@@ -424,8 +424,10 @@ YAML
     EDITOR_ENV=(-e EDITOR=ocd-editor -e VISUAL=ocd-editor)
   fi
 
+  local pname="${PROJECT##*/}"            # basename, without the subprocess
+  pname="${pname//[^a-zA-Z0-9_.-]/-}"     # Docker names allow only [a-zA-Z0-9_.-]
   docker run --rm -it \
-    --name "opencode-$(basename "$PROJECT")-$$" \
+    --name "opencode-$pname-$$" \
     --network "$NET" \
     "${MOUNTS[@]}" \
     "${GIT_ENV[@]}" \
