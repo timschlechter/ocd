@@ -215,13 +215,14 @@ ocd_bridge_loop() {
 }
 
 # Remove editor-bridge folders left behind by a crash or kill -9. A folder is
-# stale when its .alive is missing or older than a few seconds, so no bridge
+# stale when its .alive is missing or older than a minute, so no bridge
 # loop is keeping it fresh; folders of running sessions are kept.
+# Runs on the host: whole minutes only, BSD find on macOS rejects -mmin -0.1.
 ocd_clean_stale_edit() {
   local d
   for d in "$1"/edit/*; do
     [[ -d "$d" ]] || continue
-    [[ -n "$(find "$d/.alive" -mmin -0.1 2>/dev/null)" ]] || rm -rf "$d"
+    [[ -n "$(find "$d/.alive" -mmin -1 2>/dev/null)" ]] || rm -rf "$d"
   done
 }
 
