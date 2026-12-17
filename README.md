@@ -1,0 +1,65 @@
+# ocd: OpenCode in Docker
+
+Run [OpenCode](https://opencode.ai) (terminal version) in a Docker container that can only see one project folder. Web search goes through your own SearXNG instead of an external provider, Java development works out of the box, and Testcontainers runs against a private Docker-in-Docker daemon.
+
+## Why
+
+- **Confinement**: the agent sees and modifies only the project folder, mounted at `/work`. Your home folder, SSH keys and the host Docker socket stay outside.
+- **Private search**: a local SearXNG is wired in as an MCP server; OpenCode's built-in websearch (Exa) is denied.
+- **Java ready**: JDK 25, Maven (uses the project's `mvnw` when present), and jdtls as language server.
+- **Testcontainers**: containers the agent starts run inside a separate `docker:dind` daemon, not on your host.
+- **Commit, no push**: git name and email come from your host config; pushing is left to you.
+
+## Requirements
+
+- Docker Desktop (or another Docker engine with `docker compose`)
+- bash, `jq`, `openssl`
+- An existing OpenCode setup on the host (optional): `~/.config/opencode/opencode.json` and provider logins in `~/.local/share/opencode/auth.json` are reused.
+
+Developed on macOS (Apple Silicon).
+
+## Install
+
+```bash
+git clone <this repo> ~/code/ocd
+echo 'export PATH="$HOME/code/ocd:$PATH"' >> ~/.zshrc
+```
+
+Or symlink `ocd` into a folder on your `PATH`; the script finds its own files through the symlink.
+
+## Usage
+
+```
+ocd                 # current folder as project
+ocd ~/path/project  # given folder as project
+ocd . debug config  # extra args are passed through to opencode
+ocd --stop          # stop the background stack
+ocd --rebuild       # rebuild the image (latest OpenCode and jdtls)
+```
+
+The first run builds the image (a few minutes) and starts the background stack. SearXNG is also available for your own use at http://localhost:8888.
+
+## How it works
+
+| File | Purpose |
+| --- | --- |
+| `ocd` | The launcher script. |
+| `compose.yml` | Background stack on network `ocd-net`: `searxng`, `mcp-searxng` (MCP over HTTP), `dind`. |
+| `image/Dockerfile` | Image `ocd-opencode:latest`: JDK 25, Maven, jdtls, OpenCode 2. Rebuilt automatically when it or `image/mvn` changes. |
+| `image/mvn` | Maven wrapper that prefers the project's `mvnw`. |
+| `opencode.json` | Container config, generated on first run from your host config (not in git). |
+| `searxng/settings.yml` | SearXNG config with a random secret key, generated on first run (not in git). |
+
+The generated `opencode.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied and jdtls enabled. Edit it freely afterwards, for example to set `"model": "provider/model"`.
+
+Container state (sessions, caches, Maven repository) lives in `~/.local/share/opencode-docker/`, separate from your regular OpenCode data.
+
+## Security notes
+
+- The host Docker socket is never mounted; otherwise the agent could start a container with your whole home folder.
+- `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit Docker Desktop's file sharing to your project folders plus `~/.config` and `~/.local/share`.
+- Browser automation is deliberately not included, since it would drive your real browser with all its logins.
+
+## License
+
+[MIT](LICENSE)
