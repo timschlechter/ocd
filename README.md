@@ -61,7 +61,12 @@ Container state (sessions, caches, Maven repository) lives in `~/.local/share/op
 ## Security notes
 
 - The host Docker socket is never mounted; otherwise the agent could start a container with your whole home folder.
-- `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit Docker Desktop's file sharing to your project folders plus `~/.config` and `~/.local/share`.
+- `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit what the VM sees in Docker Desktop under **Settings → Resources → File sharing**: remove `/Users` and add only
+  - the folder with your projects (and this repo, which holds `opencode.json` and `searxng/`), e.g. `~/code`
+  - `~/.config/opencode` (for `agents/`)
+  - `~/.local/share` (for `opencode/auth.json` and `opencode-docker/`)
+
+  Keep `/private`, `/tmp` and `/var/folders` (temp files; the integration tests mount from there). A project outside the shared folders fails with "mounts denied" until you add it.
 - Browser automation is deliberately not included, since it would drive your real browser with all its logins.
 
 ## Tests
