@@ -114,6 +114,14 @@ JSON
   [ ! -e "$TMP/state2/opencode/auth.json" ]
 }
 
+@test "terminal title is set to the project folder, ~ under home" {
+  HOME=/Users/tim run ocd_set_title "/Users/tim/code/my app"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '\033]0;ocd: ~/code/my app\007')" ]
+  run ocd_set_title "/opt/tools"
+  [ "$output" = "$(printf '\033]0;ocd: /opt/tools\007')" ]
+}
+
 # ---------- config patching ----------
 
 @test "patch: v1 config gets SearXNG, websearch denied, local MCP removed, jdtls on" {
@@ -430,6 +438,7 @@ SH
   HOME="$TMP/home" PATH="$TMP/bin:$PATH" run "$TMP/ocd" "$TMP/home/my project"
   [ "$status" -eq 0 ]
   grep -Eq "name opencode-my-project-[0-9]+" "$TMP/docker.log"
+  [[ "$output" == *"ocd: ~/my project"* ]]
 }
 
 # ---------- Docker not reachable ----------

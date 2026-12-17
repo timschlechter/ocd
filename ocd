@@ -50,6 +50,15 @@ ocd_remove_old_images() {
   docker image prune -f --filter label=ocd.hash >/dev/null
 }
 
+# Show the project folder in the terminal's tab/window title, so it stays
+# clear which host folder is mounted at /work while OpenCode runs.
+# A folder under the home folder is shown with ~ instead of the full path.
+ocd_set_title() {
+  local p="$1"
+  if [[ "$p" == "$HOME"/* ]]; then p="~${p#"$HOME"}"; fi
+  printf '\033]0;ocd: %s\007' "$p"
+}
+
 # Refuse project folders that would expose far too much: the home folder
 # itself, any of its ancestors (/Users), its dot folders (~/.ssh, ~/.m2) and
 # the filesystem root. Symlinks are resolved first, so a link that points at
@@ -418,6 +427,9 @@ YAML
 
   local pname="${PROJECT##*/}"            # basename, without the subprocess
   pname="${pname//[^a-zA-Z0-9_.-]/-}"     # Docker names allow only [a-zA-Z0-9_.-]
+  # Project in the terminal title; the env var below stops the TUI from
+  # overwriting it with its own title updates.
+  ocd_set_title "$PROJECT"
   docker run --rm -it \
     --name "opencode-$pname-$$" \
     --network "$NET" \
@@ -429,6 +441,7 @@ YAML
     -e XDG_DATA_HOME=/oc/data \
     -e XDG_CACHE_HOME=/oc/cache \
     -e TERM="${TERM:-xterm-256color}" \
+    -e 'OPENCODE_CLI_CONFIG_CONTENT={"terminal":{"title":false}}' \
     -e DOCKER_HOST=tcp://dind:2375 \
     -e TESTCONTAINERS_HOST_OVERRIDE=dind \
     --add-host=host.docker.internal:host-gateway \
