@@ -18,7 +18,8 @@ Every change must keep these true:
 
 | Path | In git | Role |
 | --- | --- | --- |
-| `ocd` | yes | Launcher. Sections: 1 stack, 1b image, 2 project folder, 3 container config, 4 `docker run`. |
+| `ocd` | yes | Launcher. Helper functions (`ocd_*`) plus `main` (1 stack, 1b image, 2 project folder, 3 container config, 4 `docker run`). Sourcing it only defines the functions. |
+| `test/` | yes | bats tests: `ocd.bats` (unit, no Docker), `image.bats` (against the built image), runner `test/run`. |
 | `compose.yml` | yes | Stack `ocd` on network `ocd-net`: `searxng`, `mcp-searxng`, `dind`. |
 | `image/Dockerfile`, `image/mvn`, `image/ocd-editor` | yes | Image `ocd-opencode:latest`. |
 | `opencode.json` | no | Container config, generated on first run. |
@@ -46,13 +47,16 @@ The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.confi
 
 ## Verifying
 
-Cheap checks, no side effects:
+Run the tests after every change (needs `bats`, `jq`; `shellcheck` optional):
 
 ```bash
-bash -n ocd
-docker compose -f compose.yml config --quiet
-docker run --rm --entrypoint opencode ocd-opencode:latest --version
+test/run          # unit tests, ~3 s, no Docker
+test/run --all    # plus integration tests against ocd-opencode:latest (skipped if Docker or the image is missing)
 ```
+
+Unit tests source `ocd` and call the `ocd_*` functions directly: config patching (v1 and v2 shapes, idempotence, JSONC left alone), host config copy, project refusal, image hash, symlink resolution, and the editor bridge with a fake `code` (including the symlink refusals). Integration tests check the image contents, the `mvn` wrapper and an editor round trip through a real container. New logic in `ocd` goes into an `ocd_*` function with a test; `main` only wires them together.
+
+Also cheap: `docker compose -f compose.yml config --quiet`.
 
 A real `ocd` start is interactive and restarts changed stack services; leave it to the user unless asked.
 
@@ -65,7 +69,7 @@ A real `ocd` start is interactive and restarts changed stack services; leave it 
 ## Status and open items
 
 - Works: image build (OpenCode v2.6.0, 2026-12-17), SearXNG via MCP (Connected), a real `ocd` start after moving the config into the repo.
-- VS Code bridge: tested end to end with a fake `code` (container edits a file, host appends, change comes back, folder cleaned up). Not yet tried from inside OpenCode with real VS Code.
+- VS Code bridge: covered by tests with a fake `code`. Not yet tried from inside OpenCode with real VS Code.
 - Not tested: jdtls in the container, Testcontainers via dind.
 - To confirm: the browse warning is gone now that local MCP servers are removed.
 - Slow first response is normal: Ollama loading a model, or jdtls indexing.

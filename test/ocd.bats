@@ -1,0 +1,173 @@
+#!/usr/bin/env bats
+# Unit tests: no Docker needed. Run with `test/run` or `bats test/`.
+
+setup() {
+  ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  # shellcheck source=../ocd
+  source "$ROOT/ocd"
+  TMP="$BATS_TEST_TMPDIR"
+}
+
+# ---------- static checks ----------
+
+@test "scripts have valid syntax" {
+  bash -n "$ROOT/ocd"
+  sh -n "$ROOT/image/ocd-editor"
+  sh -n "$ROOT/image/mvn"
+}
+
+@test "shellcheck finds nothing" {
+  command -v shellcheck >/dev/null || skip "shellcheck not installed"
+  shellcheck "$ROOT/ocd" "$ROOT/image/ocd-editor" "$ROOT/image/mvn"
+}
+
+@test "Dockerfile installs OpenCode 2, not the v1-only installer" {
+  grep -q 'curl .*https://opencode.ai/v2/install' "$ROOT/image/Dockerfile"
+  run grep -q 'curl .*https://opencode.ai/install' "$ROOT/image/Dockerfile"
+  [ "$status" -ne 0 ]
+}
+
+@test "sourcing ocd only defines functions, runs nothing" {
+  run bash -c "source '$ROOT/ocd'; declare -F main ocd_patch_config ocd_bridge_loop"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+}
+
+# ---------- helpers ----------
+
+@test "ocd_dir resolves through a symlink" {
+  ln -s "$ROOT/ocd" "$TMP/ocd-link"
+  run bash -c "source '$TMP/ocd-link'; ocd_dir"
+  [ "$output" = "$ROOT" ]
+}
+
+@test "project check refuses HOME and /" {
+  run ocd_check_project "$HOME"
+  [ "$status" -eq 1 ]
+  run ocd_check_project /
+  [ "$status" -eq 1 ]
+  run ocd_check_project "$TMP"
+  [ "$status" -eq 0 ]
+}
+
+@test "image hash changes when any file in image/ changes" {
+  cp -R "$ROOT/image" "$TMP/image"
+  before="$(ocd_image_hash "$TMP/image")"
+  [ "$before" = "$(ocd_image_hash "$ROOT/image")" ]
+  echo "# change" >> "$TMP/image/ocd-editor"
+  [ "$(ocd_image_hash "$TMP/image")" != "$before" ]
+}
+
+@test "host config copy points localhost at host.docker.internal" {
+  cat > "$TMP/in.json" <<'JSON'
+{ "provider": { "ollama": { "options": { "baseURL": "http://localhost:11434/v1" } },
+                "other":  { "options": { "baseURL": "https://127.0.0.1:8080" } } } }
+JSON
+  ocd_copy_host_config "$TMP/in.json" "$TMP/out.json"
+  [ "$(jq -r '.provider.ollama.options.baseURL' "$TMP/out.json")" = "http://host.docker.internal:11434/v1" ]
+  [ "$(jq -r '.provider.other.options.baseURL' "$TMP/out.json")" = "https://host.docker.internal:8080" ]
+}
+
+# ---------- config patching ----------
+
+@test "patch: v1 config gets SearXNG, websearch denied, local MCP removed, jdtls on" {
+  cat > "$TMP/c.json" <<'JSON'
+{ "model": "ollama/qwen",
+  "permission": "ask",
+  "mcp": { "browse": { "type": "local", "command": ["npx", "browse"] },
+           "legacy": { "command": ["foo"] },
+           "remote-one": { "type": "remote", "url": "https://example.test/mcp" } } }
+JSON
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  c="$TMP/c.json"
+  [ "$(jq -r '.model' "$c")" = "ollama/qwen" ]
+  [ "$(jq -r '.mcp.searxng.url' "$c")" = "http://mcp-searxng:3000/mcp" ]
+  [ "$(jq -r '.mcp | has("browse") or has("legacy")' "$c")" = "false" ]
+  [ "$(jq -r '.mcp["remote-one"].type' "$c")" = "remote" ]
+  [ "$(jq -r '.permission["*"]' "$c")" = "ask" ]
+  [ "$(jq -r '.permission.websearch' "$c")" = "deny" ]
+  [ "$(jq -c '.lsp.jdtls.command' "$c")" = '["jdtls"]' ]
+}
+
+@test "patch: v2 config gets a websearch deny rule in permissions" {
+  echo '{ "permissions": [ { "action": "bash", "resource": "*", "effect": "ask" } ] }' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq '[.permissions[] | select(.action == "websearch" and .effect == "deny")] | length' "$TMP/c.json")" -eq 1 ]
+  [ "$(jq -r 'has("permission")' "$TMP/c.json")" = "false" ]
+}
+
+@test "patch: running twice changes nothing" {
+  echo '{ "permissions": [], "mcp": { "x": { "type": "local", "command": ["x"] } } }' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  cp "$TMP/c.json" "$TMP/first.json"
+  run ocd_patch_config "$TMP/c.json"
+  [ -z "$output" ]
+  cmp "$TMP/first.json" "$TMP/c.json"
+}
+
+@test "patch: unparseable config is left alone with a warning" {
+  printf '{ // comment\n "a": 1 }\n' > "$TMP/c.json"
+  cp "$TMP/c.json" "$TMP/orig.json"
+  run ocd_patch_config "$TMP/c.json"
+  [[ "$output" == *"could not update"* ]]
+  cmp "$TMP/orig.json" "$TMP/c.json"
+}
+
+# ---------- editor bridge, host side ----------
+
+# Fake `code`: logs the file it was asked to open and appends a line to it.
+fake_code() {
+  mkdir -p "$TMP/bin"
+  cat > "$TMP/bin/code" <<SH
+#!/bin/sh
+echo "\$2" >> "$TMP/code.log"
+echo "edited" >> "\$2"
+SH
+  chmod +x "$TMP/bin/code"
+  PATH="$TMP/bin:$PATH"
+}
+
+wait_for() {  # wait_for <file>, up to 5 s
+  local i
+  for i in $(seq 50); do [ -e "$1" ] && return 0; sleep 0.1; done
+  return 1
+}
+
+@test "bridge: opens a requested file and signals done" {
+  fake_code
+  d="$TMP/edit"; mkdir -p "$d"
+  ocd_bridge_loop "$d" </dev/null 3>&- &
+  pid=$!
+  wait_for "$d/.alive"
+  echo "hello" > "$d/note.md"; : > "$d/note.md.req"
+  wait_for "$d/note.md.done"
+  [ "$(cat "$d/note.md")" = "$(printf 'hello\nedited')" ]
+  [ ! -e "$d/note.md.req" ]
+  rm -rf "$d"; wait "$pid"   # loop ends once the folder is gone
+}
+
+@test "bridge: never opens a symlink, still signals done" {
+  fake_code
+  d="$TMP/edit"; mkdir -p "$d"
+  echo "secret" > "$TMP/host-file"
+  ln -s "$TMP/host-file" "$d/evil"
+  ocd_bridge_loop "$d" </dev/null 3>&- &
+  pid=$!
+  : > "$d/evil.req"
+  wait_for "$d/evil.done"
+  [ ! -e "$TMP/code.log" ]
+  [ "$(cat "$TMP/host-file")" = "secret" ]
+  rm -rf "$d"; wait "$pid"
+}
+
+@test "bridge: replaces a symlinked .alive instead of touching its target" {
+  d="$TMP/edit"; mkdir -p "$d"
+  echo "x" > "$TMP/target"; touch -t 200001010000 "$TMP/target"
+  ln -s "$TMP/target" "$d/.alive"
+  ocd_bridge_loop "$d" </dev/null 3>&- &
+  pid=$!
+  sleep 1
+  [ ! -L "$d/.alive" ]
+  [ "$(stat -f %Sm -t %Y "$TMP/target")" = "2000" ]
+  rm -rf "$d"; wait "$pid"
+}

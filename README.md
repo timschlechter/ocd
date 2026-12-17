@@ -64,6 +64,14 @@ Container state (sessions, caches, Maven repository) lives in `~/.local/share/op
 - `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit Docker Desktop's file sharing to your project folders plus `~/.config` and `~/.local/share`.
 - Browser automation is deliberately not included, since it would drive your real browser with all its logins.
 
+## Tests
+
+```bash
+brew install bats-core jq shellcheck
+test/run          # unit tests, no Docker needed
+test/run --all    # plus integration tests against the built image
+```
+
 ## License
 
 [MIT](LICENSE)

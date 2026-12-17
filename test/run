@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run the test suite.
+#   test/run         unit tests (fast, no Docker)
+#   test/run --all   unit tests + integration tests against the built image
+set -euo pipefail
+cd "$(dirname "$0")"
+
+command -v bats >/dev/null || { echo "bats not found: brew install bats-core" >&2; exit 1; }
+command -v jq   >/dev/null || { echo "jq not found: brew install jq" >&2; exit 1; }
+
+if [[ "${1:-}" == "--all" ]]; then
+  exec bats ocd.bats image.bats
+fi
+exec bats ocd.bats
