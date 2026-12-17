@@ -1,5 +1,5 @@
 # Image voor ocd: JDK 25 + Maven + jdtls (Java language server) + OpenCode 2.
-# ocd bouwt opnieuw als dit bestand of mvn verandert (hash in label ocd.hash).
+# ocd bouwt opnieuw als een bestand in image/ verandert (hash in label ocd.hash).
 FROM eclipse-temurin:25-jdk
 
 RUN apt-get update \
@@ -26,6 +26,10 @@ RUN mkdir -p /opt/jdtls \
 # OpenCode 2 (https://opencode.ai/install installeert alleen OpenCode 1)
 RUN curl -fsSL https://opencode.ai/v2/install | bash \
  && ln -s /root/.opencode/bin/opencode /usr/local/bin/opencode
+
+# $EDITOR: opent bestanden in VS Code op de Mac via de brug in ocd
+COPY ocd-editor /usr/local/bin/ocd-editor
+RUN chmod +x /usr/local/bin/ocd-editor
 
 WORKDIR /work
 ENTRYPOINT ["opencode"]

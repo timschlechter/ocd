@@ -20,7 +20,7 @@ Every change must keep these true:
 | --- | --- | --- |
 | `ocd` | yes | Launcher. Sections: 1 stack, 1b image, 2 project folder, 3 container config, 4 `docker run`. |
 | `compose.yml` | yes | Stack `ocd` on network `ocd-net`: `searxng`, `mcp-searxng`, `dind`. |
-| `image/Dockerfile`, `image/mvn` | yes | Image `ocd-opencode:latest`. |
+| `image/Dockerfile`, `image/mvn`, `image/ocd-editor` | yes | Image `ocd-opencode:latest`. |
 | `opencode.json` | no | Container config, generated on first run. |
 | `searxng/settings.yml` | no | SearXNG config with random secret key, generated on first run. |
 | `~/.local/share/opencode-docker/` | no | Container state (`data`, `cache`, `m2`). |
@@ -29,17 +29,19 @@ The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.confi
 
 ## Making changes
 
-- **Image**: edit `image/Dockerfile` or `image/mvn`. `ocd` hashes both into label `ocd.hash` and rebuilds on the next start when the hash differs. No version markers. `ocd --rebuild` forces `--pull --no-cache` (to pick up the newest OpenCode and jdtls).
+- **Image**: edit files in `image/`. `ocd` hashes all of them into label `ocd.hash` and rebuilds on the next start when the hash differs. No version markers. `ocd --rebuild` forces `--pull --no-cache` (to pick up the newest OpenCode and jdtls).
 - **Stack**: edit `compose.yml`. Every start runs `docker compose up -d`, which recreates changed services. Keep project name `ocd` so the `dind-data` volume survives.
 - **Container config**: `opencode.json` is generated once, then patched idempotently with jq in section 3 (each patch first checks with `jq -e` whether it is needed). Add new adjustments the same way; never overwrite the user's edits to that file. Handle both config shapes: v1 `permission` object/string and v2 `permissions` array.
 - **Mounts/env**: section 4. The host's `~/.config/opencode/agents` (ro) and `~/.local/share/opencode/auth.json` are mounted; XDG dirs point to `/oc/config`, `/oc/data`, `/oc/cache`. Git name/email come from `git -C <project> config`, so `includeIf` rules on the host apply.
+- **VS Code bridge** (section 4, only when `code` is on the host `PATH`): `EDITOR`/`VISUAL=ocd-editor` in the container. A background loop on the host watches `~/.local/share/opencode-docker/edit/<pid>` (mounted at `/oc/edit`), keeps `.alive` fresh, opens `<name>` with `code --wait` when `<name>.req` appears and writes `<name>.done` afterwards. `ocd-editor` refuses to start, or gives up, when `.alive` is older than ~6 s. Because of this loop `ocd` no longer `exec`s `docker run`; an EXIT trap stops the loop and removes the folder. The host side must only ever open regular, non-symlink files inside that folder: the container controls its contents.
 
 ## Gotchas (learned the hard way)
 
 - `https://opencode.ai/install` only installs OpenCode 1, even with `--version 2.x`. OpenCode 2 needs `https://opencode.ai/v2/install`. Both install to `/root/.opencode/bin`.
 - `mcp-searxng` binds to 127.0.0.1 by default; it needs `MCP_HTTP_HOST=0.0.0.0` and `MCP_HTTP_ALLOWED_HOSTS` to be reachable from the OpenCode container.
 - Local MCP servers from the host config (type `local` or with `command`) must be removed, not disabled: OpenCode 1 used `enabled: false`, OpenCode 2 uses `disabled`, and a half-disabled entry caused a browse warning.
-- macOS tools are BSD: `sed -i ''`, `shasum`, no GNU-only flags.
+- macOS tools are BSD: `sed -i ''`, `shasum`, no GNU-only flags. `touch -h` does not create a missing file on macOS (exit 0, nothing happens).
+- A killed background job in the script prints "Terminated" unless it is `disown`ed.
 - An image build takes minutes. Run long commands (`ocd --rebuild`) in a terminal the user can watch, not hidden in the background.
 
 ## Verifying
@@ -63,6 +65,7 @@ A real `ocd` start is interactive and restarts changed stack services; leave it 
 ## Status and open items
 
 - Works: image build (OpenCode v2.6.0, 2026-12-17), SearXNG via MCP (Connected), a real `ocd` start after moving the config into the repo.
+- VS Code bridge: tested end to end with a fake `code` (container edits a file, host appends, change comes back, folder cleaned up). Not yet tried from inside OpenCode with real VS Code.
 - Not tested: jdtls in the container, Testcontainers via dind.
 - To confirm: the browse warning is gone now that local MCP servers are removed.
 - Slow first response is normal: Ollama loading a model, or jdtls indexing.

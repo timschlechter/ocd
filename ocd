@@ -58,8 +58,8 @@ fi
 docker compose -f "$COMPOSE" up -d --quiet-pull >/dev/null 2>&1
 
 # ---------- 1b. Eigen image met JDK 25 + jdtls ----------
-# Hash van image/ als label: verandert Dockerfile of mvn, dan wordt opnieuw gebouwd.
-IMG_HASH="$(cat "$DDIR/image/Dockerfile" "$DDIR/image/mvn" | shasum | cut -c1-12)"
+# Hash van image/ als label: verandert er een bestand, dan wordt opnieuw gebouwd.
+IMG_HASH="$(cat "$DDIR"/image/* | shasum | cut -c1-12)"
 
 if [[ "${1:-}" == "--rebuild" ]]; then
   docker build --pull --no-cache --label "ocd.hash=$IMG_HASH" -t "$IMAGE" "$DDIR/image"
@@ -188,11 +188,43 @@ if command -v git >/dev/null && git -C "$PROJECT" rev-parse --git-dir >/dev/null
   fi
 fi
 
-exec docker run --rm -it \
+# Editor-brug: $EDITOR in de container (ocd-editor) opent bestanden in VS Code op de Mac.
+# Per sessie een eigen map; de container legt er een kopie plus <naam>.req neer,
+# wij openen `code --wait` en zetten <naam>.done terug als het tabblad dicht is.
+EDITOR_ENV=()
+BRIDGE_PID=""
+if command -v code >/dev/null; then
+  EDIT="$STATE/edit/$$"
+  mkdir -p "$EDIT"
+  (
+    while :; do
+      [[ -d "$EDIT" ]] || exit 0
+      [[ -L "$EDIT/.alive" ]] && rm -f "$EDIT/.alive"   # nooit via een symlink iets op de Mac aanraken
+      touch "$EDIT/.alive"
+      for req in "$EDIT"/*.req; do
+        [[ -f "$req" && ! -L "$req" ]] || continue
+        f="${req%.req}"
+        rm -f "$req"
+        # alleen gewone bestanden in deze map, geen symlinks naar elders op de Mac
+        [[ -f "$f" && ! -L "$f" && "$(dirname "$f")" == "$EDIT" ]] || { touch "$f.done"; continue; }
+        ( code --wait "$f" >/dev/null 2>&1; touch "$f.done" 2>/dev/null ) &
+      done
+      sleep 0.5
+    done
+  ) </dev/null &
+  BRIDGE_PID=$!
+  disown "$BRIDGE_PID"   # geen "Terminated"-melding bij afsluiten
+  trap 'kill "$BRIDGE_PID" 2>/dev/null; rm -rf "$EDIT"' EXIT
+  MOUNTS+=(-v "$EDIT:/oc/edit")
+  EDITOR_ENV=(-e EDITOR=ocd-editor -e VISUAL=ocd-editor)
+fi
+
+docker run --rm -it \
   --name "opencode-$(basename "$PROJECT")-$$" \
   --network "$NET" \
   "${MOUNTS[@]}" \
   "${GIT_ENV[@]}" \
+  ${EDITOR_ENV[@]+"${EDITOR_ENV[@]}"} \
   -w /work \
   -e XDG_CONFIG_HOME=/oc/config \
   -e XDG_DATA_HOME=/oc/data \

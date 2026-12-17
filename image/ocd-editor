@@ -1,0 +1,34 @@
+#!/bin/sh
+# ocd-editor: $EDITOR in de container. Opent het bestand in VS Code op de Mac.
+#
+# Werking: kopie naar /oc/edit (gedeeld met de Mac), verzoek <naam>.req erbij.
+# ocd op de Mac ziet het verzoek, opent `code --wait` en maakt <naam>.done
+# zodra je het tabblad sluit. Daarna gaat de kopie terug naar het origineel.
+# ocd houdt /oc/edit/.alive vers zolang de brug draait.
+
+dir=/oc/edit
+alive() { [ -n "$(find "$dir/.alive" -mmin -0.1 2>/dev/null)" ]; }
+
+[ $# -ge 1 ] || { echo "gebruik: ocd-editor <bestand>" >&2; exit 2; }
+for a; do f="$a"; done   # laatste argument is het bestand
+
+if ! alive; then
+  echo "ocd-editor: geen verbinding met VS Code op de Mac (draait ocd met 'code' op je PATH?)" >&2
+  exit 1
+fi
+
+name="$(date +%s)-$$-$(basename "$f")"
+if [ -f "$f" ]; then cp "$f" "$dir/$name"; else : > "$dir/$name"; fi
+: > "$dir/$name.req"
+
+while [ ! -e "$dir/$name.done" ]; do
+  if ! alive; then
+    echo "ocd-editor: verbinding met de Mac verbroken, wijzigingen niet overgenomen" >&2
+    rm -f "$dir/$name" "$dir/$name.req"
+    exit 1
+  fi
+  sleep 0.3
+done
+
+cat "$dir/$name" > "$f"
+rm -f "$dir/$name" "$dir/$name.req" "$dir/$name.done"

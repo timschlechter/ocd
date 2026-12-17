@@ -9,6 +9,7 @@ Run [OpenCode](https://opencode.ai) (terminal version) in a Docker container tha
 - **Java ready**: JDK 25, Maven (uses the project's `mvnw` when present), and jdtls as language server.
 - **Testcontainers**: containers the agent starts run inside a separate `docker:dind` daemon, not on your host.
 - **Commit, no push**: git name and email come from your host config; pushing is left to you.
+- **VS Code as editor**: when `code` is on your host `PATH`, OpenCode's external editor (`/editor`) opens in VS Code on the host; close the tab to send the text back.
 
 ## Requirements
 
@@ -47,10 +48,13 @@ The first run builds the image (a few minutes) and starts the background stack. 
 | `compose.yml` | Background stack on network `ocd-net`: `searxng`, `mcp-searxng` (MCP over HTTP), `dind`. |
 | `image/Dockerfile` | Image `ocd-opencode:latest`: JDK 25, Maven, jdtls, OpenCode 2. Rebuilt automatically when it or `image/mvn` changes. |
 | `image/mvn` | Maven wrapper that prefers the project's `mvnw`. |
+| `image/ocd-editor` | `$EDITOR` inside the container; hands the file to VS Code on the host. |
 | `opencode.json` | Container config, generated on first run from your host config (not in git). |
 | `searxng/settings.yml` | SearXNG config with a random secret key, generated on first run (not in git). |
 
 The generated `opencode.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied and jdtls enabled. Edit it freely afterwards, for example to set `"model": "provider/model"`.
+
+The VS Code bridge works through a per-session folder shared with the container (`~/.local/share/opencode-docker/edit/<pid>`): `ocd-editor` drops a copy of the file plus a request marker there, `ocd` on the host runs `code --wait` on that copy and signals back when the tab is closed. The host side only opens regular files inside that folder, never symlinks.
 
 Container state (sessions, caches, Maven repository) lives in `~/.local/share/opencode-docker/`, separate from your regular OpenCode data.
 
