@@ -252,3 +252,36 @@ SH
   # pull and recreate the stack before building
   [ "$(grep -n 'compose.* pull' "$TMP/docker.log" | cut -d: -f1)" -lt "$(grep -n '^build ' "$TMP/docker.log" | cut -d: -f1)" ]
 }
+
+# ---------- Docker not reachable ----------
+
+@test "Docker not running: clear error, nothing else attempted" {
+  mkdir -p "$TMP/bin"
+  cat > "$TMP/bin/docker" <<SH
+#!/bin/sh
+echo "\$*" >> "$TMP/docker.log"
+[ "\$1" = info ] && exit 1
+exit 0
+SH
+  chmod +x "$TMP/bin/docker"
+  PATH="$TMP/bin:$PATH" run "$ROOT/ocd"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Docker is not running"* ]]
+  [ "$(cat "$TMP/docker.log")" = "info" ]
+}
+
+@test "stack fails to start: error shows compose output" {
+  mkdir -p "$TMP/bin"
+  cat > "$TMP/bin/docker" <<SH
+#!/bin/sh
+echo "\$*" >> "$TMP/docker.log"
+case "\$*" in *" up -d"*) echo "port 8888 already allocated" >&2; exit 1 ;; esac
+exit 0
+SH
+  chmod +x "$TMP/bin/docker"
+  PATH="$TMP/bin:$PATH" run "$ROOT/ocd"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not start the background stack"* ]]
+  [[ "$output" == *"port 8888 already allocated"* ]]
+  ! grep -q "^run " "$TMP/docker.log"
+}

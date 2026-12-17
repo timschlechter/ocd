@@ -36,6 +36,14 @@ ocd_image_hash() {
   cat "$1"/* | shasum | cut -c1-12
 }
 
+# Stop with a clear message when Docker is not reachable (later steps would fail silently).
+ocd_require_docker() {
+  if ! docker info >/dev/null 2>&1; then
+    echo "Error: Docker is not running. Start Docker Desktop (open -a Docker) and try again." >&2
+    return 1
+  fi
+}
+
 # Remove ocd images left untagged by a rebuild (only ours: they carry label ocd.hash).
 ocd_remove_old_images() {
   docker image prune -f --filter label=ocd.hash >/dev/null
@@ -158,6 +166,7 @@ main() {
   local NET="ocd-net"
 
   # ---------- 1. Background stack ----------
+  ocd_require_docker || exit 1
   mkdir -p "$DDIR/searxng"
 
   if [[ ! -f "$DDIR/searxng/settings.yml" ]]; then
@@ -185,8 +194,13 @@ YAML
     exit 0
   fi
 
-  # Start the stack (no-op when running; applies changes to compose.yml)
-  docker compose -f "$COMPOSE" up -d --quiet-pull >/dev/null 2>&1
+  # Start the stack (no-op when running; applies changes to compose.yml). Quiet unless it fails.
+  local out
+  if ! out="$(docker compose -f "$COMPOSE" up -d --quiet-pull 2>&1)"; then
+    echo "Error: could not start the background stack:" >&2
+    echo "$out" >&2
+    exit 1
+  fi
 
   # ---------- 1b. Image with JDK 25 + jdtls ----------
   # Hash of image/ as a label: when any file changes, the image is rebuilt.

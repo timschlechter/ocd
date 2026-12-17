@@ -45,6 +45,7 @@ The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.confi
 - Local MCP servers from the host config (type `local` or with `command`) must be removed, not disabled: OpenCode 1 used `enabled: false`, OpenCode 2 uses `disabled`, and a half-disabled entry caused a browse warning.
 - macOS tools are BSD: `sed -i ''`, `shasum`, no GNU-only flags. `touch -h` does not create a missing file on macOS (exit 0, nothing happens).
 - A killed background job in the script prints "Terminated" unless it is `disown`ed.
+- With `set -e`, a command whose output goes to `/dev/null` fails silently. Capture output and print it on failure (see the stack start), and check `docker info` first (`ocd_require_docker`).
 - An image build takes minutes. Run long commands (`ocd --rebuild`) in a terminal the user can watch, not hidden in the background.
 
 ## Verifying
