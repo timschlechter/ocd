@@ -84,6 +84,8 @@ ocd_copy_host_auth() {
 #  - enable jdtls as LSP
 #  - turn off autoupdate (unless set)
 #  - turn off session sharing (public links on opencode.ai) when not set
+#  - add the DCP plugin (pinned) when no DCP entry is present
+OCD_DCP_PLUGIN="@tarquinen/opencode-dcp@3.2.2"   # bump by hand after checking the release
 ocd_patch_config() {
   local cfg="$1" tmp
   if ! command -v jq >/dev/null; then
@@ -154,6 +156,21 @@ ocd_patch_config() {
     if jq '.autoupdate = false' "$cfg" > "$tmp"; then
       mv "$tmp" "$cfg"
       echo "Turned off autoupdate in $cfg (update with ocd --rebuild)" >&2
+    else
+      rm -f "$tmp"
+    fi
+  fi
+
+  # Dynamic Context Pruning: drops stale tool output from the context (fewer tokens).
+  # Pinned: OpenCode installs it once into /oc/cache; a pinned spec never auto-updates.
+  # Added to the plugin list the config already uses (v1 `plugin`, v2 `plugins`),
+  # only when no DCP entry is there, so a version the user picked is kept.
+  if ! jq -e '[(.plugin // []), (.plugins // [])] | add | any(type == "string" and test("opencode-dcp"))' "$cfg" >/dev/null 2>&1 \
+     && jq -e 'type == "object"' "$cfg" >/dev/null 2>&1; then
+    tmp="$(mktemp)"
+    if jq --arg p "$OCD_DCP_PLUGIN" 'if has("plugin") then .plugin += [$p] else .plugins = ((.plugins // []) + [$p]) end' "$cfg" > "$tmp"; then
+      mv "$tmp" "$cfg"
+      echo "Added plugin $OCD_DCP_PLUGIN to $cfg" >&2
     else
       rm -f "$tmp"
     fi

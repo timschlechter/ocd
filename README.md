@@ -53,7 +53,7 @@ The first run builds the image (a few minutes) and starts the background stack. 
 | `opencode.json` | Container config, generated on first run from your host config (not in git). |
 | `searxng/settings.yml` | SearXNG config with a random secret key, generated on first run (not in git). |
 
-The generated `opencode.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied, jdtls enabled and session sharing (public links on opencode.ai) turned off unless you set `share` yourself. Edit it freely afterwards, for example to set `"model": "provider/model"`.
+The generated `opencode.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied, jdtls enabled, session sharing (public links on opencode.ai) turned off unless you set `share` yourself, and the [Dynamic Context Pruning](https://github.com/Tarquinen/opencode-dynamic-context-pruning) plugin added at a pinned version (drops stale tool output from the context; installed once on first start). Keep a DCP entry with another version to pin your own. Edit it freely afterwards, for example to set `"model": "provider/model"`.
 
 The VS Code bridge works through a per-session folder shared with the container (`~/.local/share/opencode-docker/edit/<pid>`): `ocd-editor` drops a copy of the file plus a request marker there, `ocd` on the host runs `code --wait` on that copy and signals back when the tab is closed. The host side only opens regular files inside that folder, never symlinks.
 

@@ -175,6 +175,23 @@ JSON
   [ "$(jq -r '.share' "$TMP/c.json")" = "manual" ]
 }
 
+@test "patch: DCP plugin added pinned to v2 plugins, next to existing ones" {
+  echo '{ "plugins": ["other"] }' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -c '.plugins' "$TMP/c.json")" = "[\"other\",\"$OCD_DCP_PLUGIN\"]" ]
+  [[ "$OCD_DCP_PLUGIN" == *@[0-9]* ]]   # pinned, never @latest
+}
+
+@test "patch: DCP goes into a v1 plugin list, and an existing DCP version is kept" {
+  echo '{ "plugin": ["x"] }' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -c '.plugin' "$TMP/c.json")" = "[\"x\",\"$OCD_DCP_PLUGIN\"]" ]
+  [ "$(jq 'has("plugins")' "$TMP/c.json")" = "false" ]
+  echo '{ "plugins": ["@tarquinen/opencode-dcp@1.0.0"] }' > "$TMP/c.json"
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -c '.plugins' "$TMP/c.json")" = '["@tarquinen/opencode-dcp@1.0.0"]' ]
+}
+
 @test "patch: unparseable config is left alone with a warning" {
   printf '{ // comment\n "a": 1 }\n' > "$TMP/c.json"
   cp "$TMP/c.json" "$TMP/orig.json"
