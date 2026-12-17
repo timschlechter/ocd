@@ -15,7 +15,7 @@ Run [OpenCode](https://opencode.ai) (terminal version) in a Docker container tha
 
 - Docker Desktop (or another Docker engine with `docker compose`)
 - bash, `jq`, `openssl`
-- An existing OpenCode setup on the host (optional): `~/.config/opencode/opencode.json` and provider logins in `~/.local/share/opencode/auth.json` are reused.
+- An existing OpenCode setup on the host (optional): `~/.config/opencode/opencode.json` and provider logins in `~/.local/share/opencode/auth.json` are reused - copied once into the container state, so the container never writes your host files.
 
 Developed on macOS (Apple Silicon).
 
@@ -62,6 +62,7 @@ Container state (sessions, caches, Maven repository) lives in `~/.local/share/op
 ## Security notes
 
 - The host Docker socket is never mounted; otherwise the agent could start a container with your whole home folder.
+- Your `auth.json` (provider logins) is copied once into the container state and never mounted: the container cannot write or destroy it.
 - Git on the host runs code from `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases, filters) and from hooks. Those are mounted read-only: `.git/config`, `.git/hooks` and a `core.hooksPath` inside the project (e.g. husky). Commits work; git commands that write config (`git remote add`, `git config`) fail in the container, run them on the host.
 - Other files your host tools execute are still writable: `mvnw` and `.mvn/`, `.envrc`, `.vscode/tasks.json`, `.idea/` run configurations, `package.json` scripts. Review agent changes to those before running them on the host.
 - `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit what the VM sees in Docker Desktop under **Settings → Resources → File sharing**: remove `/Users` and add only

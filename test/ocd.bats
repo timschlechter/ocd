@@ -77,6 +77,17 @@ JSON
   [ "$(jq -r '.provider.other.options.baseURL' "$TMP/out.json")" = "https://host.docker.internal:8080" ]
 }
 
+@test "host auth: copied once into container state, host file left alone" {
+  echo '{"openai":{"key":"host-secret"}}' > "$TMP/auth.json"
+  ocd_copy_host_auth "$TMP/auth.json" "$TMP/state/opencode/auth.json"
+  [ "$(cat "$TMP/state/opencode/auth.json")" = '{"openai":{"key":"host-secret"}}' ]
+  echo '{"openai":{"key":"rotated"}}' > "$TMP/state/opencode/auth.json"
+  ocd_copy_host_auth "$TMP/auth.json" "$TMP/state/opencode/auth.json"
+  [ "$(cat "$TMP/state/opencode/auth.json")" = '{"openai":{"key":"rotated"}}' ]
+  ocd_copy_host_auth "$TMP/missing.json" "$TMP/state2/opencode/auth.json"
+  [ ! -e "$TMP/state2/opencode/auth.json" ]
+}
+
 # ---------- config patching ----------
 
 @test "patch: v1 config gets SearXNG, websearch denied, local MCP removed, jdtls on" {

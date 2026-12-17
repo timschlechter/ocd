@@ -62,6 +62,15 @@ ocd_copy_host_config() {
   sed -E 's#(https?://)(localhost|127\.0\.0\.1)#\1host.docker.internal#g' "$1" > "$2"
 }
 
+# One-time copy of the host OpenCode logins into the container state.
+# The container writes its own copy: a prompt-injected agent cannot reach the host file.
+ocd_copy_host_auth() {
+  local src="$1" dst="$2"
+  [[ -f "$src" && ! -f "$dst" ]] || return 0
+  mkdir -p "$(dirname "$dst")"
+  cp "$src" "$dst"
+}
+
 # Make an OpenCode config fit the container. Idempotent; leaves other settings alone.
 #  - remove local MCP servers (host commands do not work in the container)
 #  - add SearXNG as remote MCP server, deny the built-in websearch (Exa)
@@ -295,6 +304,7 @@ YAML
   # ---------- 4. Start OpenCode ----------
   local STATE="$HOME/.local/share/opencode-docker"
   mkdir -p "$STATE/data" "$STATE/cache" "$STATE/m2"
+  ocd_copy_host_auth "$DATA/auth.json" "$STATE/data/opencode/auth.json"
 
   local MOUNTS=(
     -v "$PROJECT:/work"
@@ -304,7 +314,6 @@ YAML
     -v "$DCFG:/oc/config/opencode/opencode.json:ro"
   )
   [[ -d "$CFG/agents" ]]     && MOUNTS+=(-v "$CFG/agents:/oc/config/opencode/agents:ro")
-  [[ -f "$DATA/auth.json" ]] && MOUNTS+=(-v "$DATA/auth.json:/oc/data/opencode/auth.json")
 
   # Git: pass your name and email from the host (no SSH keys: you push from the host yourself).
   # safe.directory avoids "dubious ownership", because /work is owned by another user.
