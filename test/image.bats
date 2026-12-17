@@ -31,6 +31,12 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   [[ "$output" == *"/usr/local/bin/ocd-editor"* ]]
 }
 
+@test "image can import python-pptx" {
+  run in_image 'python3 -c "import pptx; print(pptx.__version__)"'
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+}
+
 @test "mvn uses the project's mvnw from a subfolder" {
   mkdir -p "$TMP/sub/deeper"
   printf '#!/bin/sh\necho "wrapper $*"\n' > "$TMP/mvnw"

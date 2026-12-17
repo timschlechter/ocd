@@ -5,9 +5,13 @@ FROM eclipse-temurin:25-jdk
 # bats, jq and shellcheck: so the test suite of ocd itself (test/run) also runs in here
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      curl ca-certificates git python3 ripgrep unzip \
+      curl ca-certificates git python3 python3-pip ripgrep unzip \
       bats jq shellcheck \
  && rm -rf /var/lib/apt/lists/*
+
+# python-pptx for building .pptx files. No python3-pptx package on Ubuntu 26.04, so pip;
+# --break-system-packages is needed (PEP 668) and harmless in a throwaway image.
+RUN python3 -m pip install --no-cache-dir --root-user-action=ignore --break-system-packages python-pptx
 
 # Maven (downloaded separately, so no second JDK comes along)
 ARG MAVEN_VERSION=3.9.16
