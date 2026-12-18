@@ -63,10 +63,6 @@ The VS Code bridge works through a per-session folder shared with the container 
 
 Container state (sessions, caches, Maven repository) lives in `~/.local/share/opencode-docker/`, separate from your regular OpenCode data.
 
-## Skills
-
-The image contains the engineering and productivity [skills by Matt Pocock](https://github.com/mattpocock/skills) (MIT), pinned to one commit. Load one by mentioning it, e.g. `@grill-me`. Run `@setup-matt-pocock-skills` once per project, and pick local files as issue tracker: the container has no GitHub login. To update, change `MATTPOCOCK_SKILLS_COMMIT` in `image/Dockerfile`; the next start rebuilds the image. `ocd --rebuild` keeps the pinned version. Skills from your host config are not used.
-
 ## Network traffic
 
 The OpenCode container is only on `ocd-internal`, a Docker network without a route out. The `proxy` service (mitmproxy) is its way to the internet and to Ollama on the host; a tool that ignores the proxy settings gets no connection. SearXNG sends its searches through the same proxy.
