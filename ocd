@@ -59,7 +59,7 @@ ocd_remove_old_images() {
 ocd_set_title() {
   local p="$1"
   if [[ "$p" == "$HOME"/* ]]; then p="~${p#"$HOME"}"; fi
-  printf '\033]0;OC %s\007' "$p"
+  printf '\033]0;OCD %s\007' "$p"
 }
 
 # Refuse project folders that would expose far too much: the home folder

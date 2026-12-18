@@ -126,9 +126,9 @@ JSON
 @test "terminal title is set to the project folder, ~ under home" {
   HOME=/Users/tim run ocd_set_title "/Users/tim/code/my app"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '\033]0;OC ~/code/my app\007')" ]
+  [ "$output" = "$(printf '\033]0;OCD ~/code/my app\007')" ]
   run ocd_set_title "/opt/tools"
-  [ "$output" = "$(printf '\033]0;OC /opt/tools\007')" ]
+  [ "$output" = "$(printf '\033]0;OCD /opt/tools\007')" ]
 }
 
 # ---------- config patching ----------
@@ -467,7 +467,7 @@ SH
   HOME="$TMP/home" PATH="$TMP/bin:$PATH" run "$TMP/ocd" "$TMP/home/my project"
   [ "$status" -eq 0 ]
   grep -Eq "name opencode-my-project-[0-9]+" "$TMP/docker.log"
-  [[ "$output" == *"OC ~/my project"* ]]
+  [[ "$output" == *"OCD ~/my project"* ]]
 }
 
 # ---------- Docker not reachable ----------
