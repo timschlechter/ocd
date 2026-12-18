@@ -63,6 +63,10 @@ The VS Code bridge works through a per-session folder shared with the container 
 
 Container state (sessions, caches, Maven repository) lives in `~/.local/share/opencode-docker/`, separate from your regular OpenCode data.
 
+## Skills
+
+Skills on your host are available in the container too: each start copies them from `~/.config/opencode/skills`, `~/.claude/skills` and `~/.agents/skills` into the container state and mounts that copy read-only. Change or remove a skill on the host and start `ocd` again to update the container. Skills that Claude Code syncs from claude.ai (`~/.claude/skills/synced`) are not included.
+
 ## Network traffic
 
 The OpenCode container is only on `ocd-internal`, a Docker network without a route out. The `proxy` service (mitmproxy) is its way to the internet and to Ollama on the host; a tool that ignores the proxy settings gets no connection. SearXNG sends its searches through the same proxy.

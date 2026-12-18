@@ -113,6 +113,33 @@ ocd_copy_host_auth() {
   cp "$src" "$dst"
 }
 
+# Mirror the host's skills into one folder for the container: ocd_sync_skills <dst> <src>...
+# A copy, because Docker Desktop may not share ~/.claude, and sharing it would expose more
+# than skills. Each <src>/<name>/SKILL.md becomes <dst>/<name>; the first source with a
+# name wins. Symlinks are followed: skill installers often link to another folder.
+# Skills removed on the host disappear here too. Unchanged: <dst> is left untouched.
+ocd_sync_skills() {
+  local dst="$1" new src s n; shift
+  mkdir -p "$dst"
+  new="$(mktemp -d "$dst.new.XXXXXX")" || return 1
+  for src in "$@"; do
+    for s in "$src"/*/; do
+      n="$(basename "$s")"
+      [[ -f "$s/SKILL.md" && ! -e "$new/$n" ]] || continue
+      if ! cp -RL "${s%/}" "$new/$n"; then
+        echo "Warning: skill $n could not be copied completely, skipped." >&2
+        rm -rf "${new:?}/$n"
+      fi
+    done
+  done
+  # Change the contents, not the folder itself: running containers have it mounted.
+  if ! diff -rq "$new" "$dst" >/dev/null 2>&1; then
+    find "$dst" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    find "$new" -mindepth 1 -maxdepth 1 -exec mv {} "$dst/" \;
+  fi
+  rm -rf "$new"
+}
+
 # Make an OpenCode config fit the container. Idempotent; leaves other settings alone.
 #  - remove local MCP servers (host commands do not work in the container)
 #  - add SearXNG as remote MCP server, deny the built-in websearch (Exa)
@@ -458,6 +485,7 @@ YAML
   # ---------- 4. Start OpenCode ----------
   mkdir -p "$STATE/data" "$STATE/cache" "$STATE/m2"
   ocd_copy_host_auth "$DATA/auth.json" "$STATE/data/opencode/auth.json"
+  ocd_sync_skills "$STATE/skills" "$CFG/skills" "$HOME/.claude/skills" "$HOME/.agents/skills"
 
   local MOUNTS=(
     -v "$PROJECT:/work"
@@ -466,6 +494,7 @@ YAML
     -v "$STATE/m2:/root/.m2"
     -v ocd-shared:/ocd-shared   # also in dind at the same path: put files here to bind-mount them into dind containers
     -v "$DCFG:/oc/config/opencode/opencode.json:ro"
+    -v "$STATE/skills:/oc/config/opencode/skills:ro"
   )
   [[ -d "$CFG/agents" ]]     && MOUNTS+=(-v "$CFG/agents:/oc/config/opencode/agents:ro")
 

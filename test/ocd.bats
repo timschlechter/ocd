@@ -123,6 +123,29 @@ JSON
   [ "$(cat "$TMP/opencode.json")" = other ]
 }
 
+@test "skills: merged from all sources, first wins, links followed, removals mirrored" {
+  mkdir -p "$TMP/a/one" "$TMP/b/one" "$TMP/b/two" "$TMP/real/three" "$TMP/b/synced/id/x" "$TMP/b/my skill"
+  echo a > "$TMP/a/one/SKILL.md"
+  echo b | tee "$TMP/b/one/SKILL.md" "$TMP/b/two/SKILL.md" "$TMP/real/three/SKILL.md" \
+    "$TMP/b/synced/id/x/SKILL.md" "$TMP/b/my skill/SKILL.md" >/dev/null
+  ln -s "$TMP/real/three" "$TMP/b/three"
+  ocd_sync_skills "$TMP/dst" "$TMP/a" "$TMP/missing" "$TMP/b"
+  [ "$(ls "$TMP/dst" | sort | tr '\n' ,)" = "my skill,one,three,two," ]
+  [ "$(cat "$TMP/dst/one/SKILL.md")" = a ]
+  [ ! -L "$TMP/dst/three" ]
+  rm -r "$TMP/b/two"
+  ocd_sync_skills "$TMP/dst" "$TMP/a" "$TMP/b"
+  [ ! -e "$TMP/dst/two" ]
+  [ -f "$TMP/dst/three/SKILL.md" ]
+  ! ls -d "$TMP"/dst.new.* 2>/dev/null
+}
+
+@test "skills: no skills on the host gives an empty folder" {
+  ocd_sync_skills "$TMP/dst" "$TMP/missing"
+  [ -d "$TMP/dst" ]
+  [ -z "$(ls -A "$TMP/dst")" ]
+}
+
 @test "host auth: copied once into container state, host file left alone" {
   echo '{"openai":{"key":"host-secret"}}' > "$TMP/auth.json"
   ocd_copy_host_auth "$TMP/auth.json" "$TMP/state/opencode/auth.json"
@@ -567,6 +590,7 @@ start_ocd() {  # start_ocd [--inspect], with fake docker and open; run line ends
   [[ "$RUN" != *"ocd-net"* && "$RUN" != *"--add-host"* ]]
   [[ "$RUN" == *"https_proxy=http://proxy:8080"* ]]
   [[ "$RUN" != *"inspect"* ]]
+  [[ "$RUN" == *"/opencode-docker/skills:/oc/config/opencode/skills:ro"* ]]
   [ ! -e "$TMP/opened" ]
   ! grep -q -- "--profile inspect" "$TMP/docker.log"
 }
