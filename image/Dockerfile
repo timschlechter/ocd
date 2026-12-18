@@ -51,6 +51,17 @@ RUN arch="$(uname -m)" \
  && mv /root/.config/opencode/plugins/rtk.ts /oc/config/opencode/plugins/rtk.ts \
  && rm -rf /root/.claude
 
+# Agent skills by Matt Pocock (github.com/mattpocock/skills, MIT), release v1.3.2.
+# Pinned to a commit: skills are instructions the agent follows, so they only change
+# when this does. Flattened to skills/<id>/, without the deprecated and in-progress ones.
+ARG MATTPOCOCK_SKILLS_COMMIT=d1478fcb140db0b93c0c8df17bcfd311844749d0
+RUN mkdir -p /tmp/mp /oc/config/opencode/skills \
+ && curl -fsSL "https://codeload.github.com/mattpocock/skills/tar.gz/${MATTPOCOCK_SKILLS_COMMIT}" \
+    | tar -xz -C /tmp/mp --strip-components=1 \
+ && cp -R /tmp/mp/skills/engineering/*/ /tmp/mp/skills/productivity/*/ /oc/config/opencode/skills/ \
+ && cp /tmp/mp/LICENSE /oc/config/opencode/skills/LICENSE \
+ && rm -rf /tmp/mp
+
 # Docker CLI (+ buildx), talking to dind through DOCKER_HOST, so `test/run --all` works in here.
 # Adds no access: the container could already reach dind's API on ocd-net.
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker

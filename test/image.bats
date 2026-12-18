@@ -38,6 +38,13 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   [[ "$output" == *'"command"'*'rtk git status'* ]]
 }
 
+@test "image has the Matt Pocock skills, each directly under skills/" {
+  run in_image 'cd /oc/config/opencode/skills && ls -d */ | wc -l && ls */SKILL.md | wc -l && ls grill-me/SKILL.md setup-matt-pocock-skills/SKILL.md'
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" -gt 20 ]
+  [ "${lines[0]}" -eq "${lines[1]}" ]
+}
+
 @test "image can import python-pptx" {
   run in_image 'python3 -c "import pptx; print(pptx.__version__)"'
   [ "$status" -eq 0 ]
