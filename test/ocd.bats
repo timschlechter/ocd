@@ -8,6 +8,14 @@ setup() {
   TMP="$BATS_TEST_TMPDIR"
 }
 
+# Copy of the repo without the generated files: running the script patches
+# searxng/settings.yml and opencode.json, which must not happen to the real ones.
+copy_repo() {
+  REPO="$TMP/repo"
+  mkdir -p "$REPO"
+  cp -R "$ROOT/ocd" "$ROOT/compose.yml" "$ROOT/image" "$ROOT/proxy" "$REPO/"
+}
+
 BRIDGE_DIR=""
 BRIDGE_PID=""
 
@@ -23,11 +31,12 @@ teardown() {
   bash -n "$ROOT/ocd"
   sh -n "$ROOT/image/ocd-editor"
   sh -n "$ROOT/image/mvn"
+  sh -n "$ROOT/proxy/entrypoint"
 }
 
 @test "shellcheck finds nothing" {
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
-  shellcheck "$ROOT/ocd" "$ROOT/image/ocd-editor" "$ROOT/image/mvn"
+  shellcheck "$ROOT/ocd" "$ROOT/image/ocd-editor" "$ROOT/image/mvn" "$ROOT/proxy/entrypoint"
 }
 
 @test "Dockerfile installs OpenCode 2, not the v1-only installer" {
@@ -361,6 +370,7 @@ new_repo() {  # new_repo <dir>
 # ---------- maintenance options (fake docker that only logs) ----------
 
 fake_docker() {
+  copy_repo
   mkdir -p "$TMP/bin"
   cat > "$TMP/bin/docker" <<SH
 #!/bin/sh
@@ -371,7 +381,7 @@ SH
 
 @test "--prune cleans up inside dind and does not start OpenCode" {
   fake_docker
-  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" --prune
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd" --prune
   [ "$status" -eq 0 ]
   grep -q "exec -T dind docker system prune -af --volumes" "$TMP/docker.log"
   ! grep -q "^run " "$TMP/docker.log"
@@ -379,6 +389,7 @@ SH
 }
 
 @test "--prune waits for dind to listen after a cold start" {
+  copy_repo
   mkdir -p "$TMP/bin"
   cat > "$TMP/bin/docker" <<SH
 #!/bin/sh
@@ -394,7 +405,7 @@ esac
 exit 0
 SH
   chmod +x "$TMP/bin/docker"
-  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" --prune
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd" --prune
   [ "$status" -eq 0 ]
   grep -q "exec -T dind docker system prune -af --volumes" "$TMP/docker.log"
 }
@@ -411,9 +422,9 @@ SH
 
 @test "--rebuild pulls stack images, rebuilds, removes only old ocd images" {
   fake_docker
-  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" --rebuild
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd" --rebuild
   [ "$status" -eq 0 ]
-  grep -q "compose -f $ROOT/compose.yml pull" "$TMP/docker.log"
+  grep -q "compose -f $REPO/compose.yml pull" "$TMP/docker.log"
   grep -q "^build --pull --no-cache --label ocd.hash=" "$TMP/docker.log"
   grep -q "^image prune -f --filter label=ocd.hash" "$TMP/docker.log"
   ! grep -q "^run " "$TMP/docker.log"
@@ -423,7 +434,7 @@ SH
 
 @test "a missing project folder is refused instead of opening the current one" {
   fake_docker
-  PATH="$TMP/bin:$PATH" run "$ROOT/ocd" no-such-folder
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd" no-such-folder
   [ "$status" -eq 1 ]
   [[ "$output" == *"no such folder: no-such-folder"* ]]
   ! grep -q "^run " "$TMP/docker.log"
@@ -444,6 +455,7 @@ SH
 # ---------- Docker not reachable ----------
 
 @test "Docker not running: clear error, nothing else attempted" {
+  copy_repo
   mkdir -p "$TMP/bin"
   cat > "$TMP/bin/docker" <<SH
 #!/bin/sh
@@ -452,13 +464,14 @@ echo "\$*" >> "$TMP/docker.log"
 exit 0
 SH
   chmod +x "$TMP/bin/docker"
-  PATH="$TMP/bin:$PATH" run "$ROOT/ocd"
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Docker is not running"* ]]
   [ "$(cat "$TMP/docker.log")" = "info" ]
 }
 
 @test "stack fails to start: error shows compose output" {
+  copy_repo
   mkdir -p "$TMP/bin"
   cat > "$TMP/bin/docker" <<SH
 #!/bin/sh
@@ -467,9 +480,77 @@ case "\$*" in *" up -d"*) echo "port 8888 already allocated" >&2; exit 1 ;; esac
 exit 0
 SH
   chmod +x "$TMP/bin/docker"
-  PATH="$TMP/bin:$PATH" run "$ROOT/ocd"
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd"
   [ "$status" -eq 1 ]
   [[ "$output" == *"could not start the background stack"* ]]
   [[ "$output" == *"port 8888 already allocated"* ]]
   ! grep -q "^run " "$TMP/docker.log"
+}
+
+# ---------- egress proxy ----------
+
+@test "SearXNG goes through the proxy; patched once, the user's own outgoing is kept" {
+  echo "use_default_settings: true" > "$TMP/s.yml"
+  ocd_patch_searxng "$TMP/s.yml" 2>/dev/null
+  grep -q '^      - http://proxy:8080$' "$TMP/s.yml"
+  cp "$TMP/s.yml" "$TMP/first.yml"
+  run ocd_patch_searxng "$TMP/s.yml"
+  [ -z "$output" ]
+  cmp "$TMP/first.yml" "$TMP/s.yml"
+  printf 'outgoing:\n  request_timeout: 5\n' > "$TMP/own.yml"
+  run ocd_patch_searxng "$TMP/own.yml"
+  [[ "$output" == *Warning* ]]
+  [ "$(cat "$TMP/own.yml")" = "$(printf 'outgoing:\n  request_timeout: 5')" ]
+}
+
+@test "proxy args: both spellings, Maven, and the stack itself stays direct" {
+  run ocd_proxy_args proxy
+  [[ "$output" == *"https_proxy=http://proxy:8080"* ]]
+  [[ "$output" == *"HTTPS_PROXY=http://proxy:8080"* ]]
+  [[ "$output" == *"no_proxy="*"dind,mcp-searxng"* ]]
+  [[ "$output" == *"-Dhttps.proxyHost=proxy "* ]]
+}
+
+@test "traffic summary counts per container and host, ignores other log lines" {
+  run ocd_traffic_summary < <(printf 't\tb\tx:443\nnoise\nt\ta\ty:443\nt\ta\tz:443\nt\ta\tz:443\n')
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "$(printf '2\ta\tz:443')" ]
+  [ "${lines[2]}" = "$(printf '1\tb\tx:443')" ]
+}
+
+@test "ocd-internal has no route out" {
+  grep -A1 'name: ocd-internal' "$ROOT/compose.yml" | grep -q 'internal: true'
+}
+
+start_ocd() {  # start_ocd [--inspect], with fake docker and open; run line ends up in $RUN
+  fake_docker
+  printf '#!/bin/sh\necho "$1" > "%s/opened"\n' "$TMP" > "$TMP/bin/open"
+  chmod +x "$TMP/bin/open"
+  mkdir -p "$TMP/home/app"
+  HOME="$TMP/home" PATH="$TMP/bin:$PATH" run "$REPO/ocd" "$@" "$TMP/home/app"
+  RUN="$(grep '^run ' "$TMP/docker.log")"
+}
+
+@test "OpenCode starts only on the internal network, behind the non-decrypting proxy" {
+  start_ocd
+  [ "$status" -eq 0 ]
+  [[ "$RUN" == *"--network ocd-internal "* ]]
+  [[ "$RUN" != *"ocd-net"* && "$RUN" != *"--add-host"* ]]
+  [[ "$RUN" == *"https_proxy=http://proxy:8080"* ]]
+  [[ "$RUN" != *"inspect"* ]]
+  [ ! -e "$TMP/opened" ]
+  ! grep -q -- "--profile inspect" "$TMP/docker.log"
+}
+
+@test "--inspect: decrypting proxy, its CA mounted read-only, password not in the container" {
+  start_ocd --inspect
+  [ "$status" -eq 0 ]
+  grep -q -- "--profile inspect up -d --wait proxy-inspect" "$TMP/docker.log"
+  [[ "$RUN" == *"--network ocd-internal "* ]]
+  [[ "$RUN" == *"https_proxy=http://proxy-inspect:8080"* ]]
+  [[ "$RUN" == *"/inspect/ca.pem:/oc/inspect-ca.pem:ro"* ]]
+  pw="$(cat "$TMP/home/.local/share/opencode-docker/inspect/password")"
+  [ "${#pw}" -eq 48 ]
+  [[ "$RUN" != *"$pw"* ]]
+  [ "$(cat "$TMP/opened")" = "http://localhost:8889/?token=$pw" ]
 }

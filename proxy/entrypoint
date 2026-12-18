@@ -1,0 +1,22 @@
+#!/bin/sh
+# Entrypoint of the OpenCode container (mounted by ocd): point Java at the proxy,
+# trust the inspection CA when there is one, then start OpenCode.
+# curl, git, Python and OpenCode read the proxy from the environment; Java does not.
+set -e
+
+cat >> "$JAVA_HOME/conf/net.properties" <<EOF
+http.proxyHost=$OCD_PROXY_HOST
+http.proxyPort=8080
+https.proxyHost=$OCD_PROXY_HOST
+https.proxyPort=8080
+http.nonProxyHosts=localhost|127.*|[::1]|dind|mcp-searxng
+EOF
+
+if [ -f /oc/inspect-ca.pem ]; then
+  cp /oc/inspect-ca.pem /usr/local/share/ca-certificates/ocd-inspect.crt
+  update-ca-certificates >/dev/null 2>&1
+  keytool -importcert -noprompt -cacerts -storepass changeit \
+    -alias ocd-inspect -file /oc/inspect-ca.pem >/dev/null 2>&1
+fi
+
+exec "${OCD_EXEC:-opencode}" "$@"

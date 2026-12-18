@@ -100,3 +100,17 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   [ ! -e "$p/.git/hooks/pre-commit" ]
   [ "$(git -C "$p" log --oneline | wc -l | tr -d ' ')" = "1" ]
 }
+
+@test "proxy entrypoint: Java gets the proxy, and the inspection CA is trusted" {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=ocd-test-ca \
+    -keyout "$TMP/key.pem" -out "$TMP/ca.pem" 2>/dev/null
+  run docker run --rm -v "$ROOT/proxy/entrypoint:/oc/entrypoint:ro" -v "$TMP/ca.pem:/oc/inspect-ca.pem:ro" \
+    -e OCD_PROXY_HOST=proxy-inspect -e OCD_EXEC=sh --entrypoint /oc/entrypoint "$IMAGE" -c '
+      grep "^https.proxyHost" "$JAVA_HOME/conf/net.properties"
+      openssl verify /oc/inspect-ca.pem
+      keytool -list -cacerts -storepass changeit -alias ocd-inspect'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"https.proxyHost=proxy-inspect"* ]]
+  [[ "$output" == *"/oc/inspect-ca.pem: OK"* ]]
+  [[ "$output" == *"trustedCertEntry"* ]]
+}

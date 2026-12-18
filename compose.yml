@@ -1,7 +1,52 @@
-# Background stack for ocd: SearXNG + MCP bridge + private Docker daemon.
+# Background stack for ocd: egress proxy + SearXNG + MCP bridge + private Docker daemon.
 # ocd starts it with `docker compose up -d`, which applies changes made here.
 name: ocd
 services:
+  # The only way out for the OpenCode container, which sits on a network without
+  # internet (ocd-internal). Logs host names, does not decrypt TLS.
+  proxy:
+    image: mitmproxy/mitmproxy:latest
+    restart: unless-stopped
+    command: ["mitmdump", "-q", "-s", "/proxy/egress.py"]
+    volumes:
+      - ./proxy:/proxy:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Ollama on the host
+    networks: [default, internal]
+    logging: &small-logs
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+    healthcheck: &listening
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2)"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 500ms
+
+  # `ocd --inspect`: same proxy, but decrypts TLS and shows it in a web UI.
+  # Traffic and the CA's private key live only in this container, gone after `ocd --stop`.
+  proxy-inspect:
+    image: mitmproxy/mitmproxy:latest
+    profiles: [inspect]
+    command:
+      - mitmweb
+      - -q
+      - -s
+      - /proxy/egress.py
+      - --web-host=0.0.0.0
+      - --no-web-open-browser
+      - --set=web_password=${OCD_INSPECT_PASSWORD:-}   # empty: mitmweb picks a random one
+    environment:
+      - OCD_INSPECT=1
+    volumes:
+      - ./proxy:/proxy:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [default, internal]
+    ports:
+      - "127.0.0.1:8889:8081"
+    logging: *small-logs
+    healthcheck: *listening
+
   searxng:
     image: searxng/searxng:latest
     restart: unless-stopped
@@ -9,6 +54,10 @@ services:
       - ./searxng:/etc/searxng
     environment:
       - SEARXNG_BASE_URL=http://localhost:8888/
+      - OCD_SETTINGS_HASH=${OCD_SETTINGS_HASH:-}   # set by ocd: recreates SearXNG when settings.yml changes
+    depends_on:
+      proxy:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8888:8080"   # search yourself in a browser: http://localhost:8888
 
@@ -22,9 +71,11 @@ services:
       - MCP_HTTP_ALLOWED_HOSTS=mcp-searxng:3000,mcp-searxng
     depends_on:
       - searxng
+    networks: [default, internal]
 
   # Private Docker daemon for Testcontainers (Docker-in-Docker).
   # Containers the agent starts run in here and see nothing of the host.
+  # It has direct internet access (image pulls), so it is a way around the proxy.
   dind:
     image: docker:dind
     restart: unless-stopped
@@ -32,6 +83,7 @@ services:
     environment:
       - DOCKER_TLS_CERTDIR=          # no TLS: only reachable on the internal ocd-net
     command: ["--host=tcp://0.0.0.0:2375"]
+    networks: [default, internal]
     volumes:
       - dind-data:/var/lib/docker    # pulled images (MongoDB etc.) are kept
       - ocd-shared:/ocd-shared       # same path in the OpenCode container: bind mounts from there work in dind
@@ -44,3 +96,6 @@ volumes:
 networks:
   default:
     name: ocd-net
+  internal:
+    name: ocd-internal
+    internal: true                   # no route out: the OpenCode container is only on this one

@@ -5,6 +5,8 @@
 # Usage: ocd [project folder] [extra opencode args]
 #   ocd                 -> current folder
 #   ocd ~/dev/myapp     -> that folder
+#   ocd --inspect [...] -> same, but read along with the traffic (decrypts TLS, web UI)
+#   ocd --traffic       -> list the hosts contacted so far, per container
 #   ocd --stop          -> stop the background stack
 #   ocd --rebuild       -> update everything: rebuild the image (latest OpenCode and jdtls),
 #                          pull new stack images, remove old ocd images
@@ -12,7 +14,8 @@
 #                          volumes inside dind (Testcontainers leftovers)
 #
 # Files next to this script:
-#   compose.yml             SearXNG + MCP bridge + private Docker daemon (background)
+#   compose.yml             egress proxy + SearXNG + MCP bridge + private Docker daemon (background)
+#   proxy/                  proxy addon (traffic log) and entrypoint of the OpenCode container
 #   image/                  image: JDK 25 + jdtls (Java language server) + OpenCode
 #   searxng/settings.yml    SearXNG config (JSON API on), created on first run, not in git
 #   opencode.json           OpenCode container config, created on first run, not in git
@@ -188,6 +191,53 @@ ocd_patch_config() {
   fi
 }
 
+# Send SearXNG's own searches through the proxy too, so they show up in the traffic log.
+# Appends to settings.yml; an `outgoing:` section the user wrote is left alone.
+ocd_patch_searxng() {
+  local f="$1"
+  if ! grep -q '^outgoing:' "$f"; then
+    printf '\noutgoing:\n  proxies:\n    all://:\n      - http://proxy:8080\n' >> "$f"
+    echo "Sent SearXNG's searches through the proxy in $f" >&2
+  elif ! grep -q 'http://proxy:8080' "$f"; then
+    echo "Warning: outgoing: in $f does not use http://proxy:8080, searches are missing from ocd --traffic." >&2
+  fi
+}
+
+# docker options that send the container's traffic through proxy service $1, one per line.
+# Enforced by the network (ocd-internal has no route out); these only tell tools where to go.
+ocd_proxy_args() {
+  local url="http://$1:8080" direct="localhost,127.0.0.1,::1,dind,mcp-searxng" v
+  for v in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; do printf '%s\n' -e "$v=$url"; done
+  printf '%s\n' -e "no_proxy=$direct" -e "NO_PROXY=$direct" -e "OCD_PROXY_HOST=$1"
+  # Maven ignores both the environment and net.properties (see proxy/entrypoint)
+  printf '%s\n' -e "MAVEN_OPTS=-Daether.connector.http.useSystemProperties=true -Dhttp.proxyHost=$1 -Dhttp.proxyPort=8080 -Dhttps.proxyHost=$1 -Dhttps.proxyPort=8080"
+}
+
+# Start the decrypting proxy, save its CA certificate in $2 and open its web UI.
+# The UI shows prompts and tokens, and the agent can reach its port: hence the password.
+ocd_start_inspect() {
+  local compose="$1" dir="$2" out url
+  mkdir -p "$dir"
+  [[ -s "$dir/password" ]] || (umask 077 && openssl rand -hex 24 > "$dir/password")
+  OCD_INSPECT_PASSWORD="$(cat "$dir/password")"
+  export OCD_INSPECT_PASSWORD
+  if ! out="$(docker compose -f "$compose" --profile inspect up -d --wait proxy-inspect 2>&1)"; then
+    echo "Error: could not start the inspecting proxy:" >&2
+    echo "$out" >&2
+    return 1
+  fi
+  docker compose -f "$compose" --profile inspect exec -T proxy-inspect \
+    cat /home/mitmproxy/.mitmproxy/mitmproxy-ca-cert.pem > "$dir/ca.pem" || return 1
+  url="http://localhost:8889/?token=$OCD_INSPECT_PASSWORD"
+  echo "Reading along at $url (kept in memory until ocd --stop)" >&2
+  if command -v open >/dev/null; then open "$url" || true; fi
+}
+
+# Summarize proxy log lines (time, client, host:port) on stdin: count, client, host:port.
+ocd_traffic_summary() {
+  awk -F'\t' 'NF == 3 { n[$2 "\t" $3]++ } END { for (k in n) print n[k] "\t" k }' | sort -t"$(printf '\t')" -k2,2 -k1,1nr
+}
+
 # Paths in a project's .git that git on the host executes or obeys: .git/config
 # (core.fsmonitor, core.hooksPath, aliases, filters...), .git/hooks, and a hooksPath
 # inside the project (e.g. husky). Mounted read-only, the agent can still commit but
@@ -252,15 +302,28 @@ main() {
   local DDIR; DDIR="$(ocd_dir)"
   local OLD="$HOME/.config/opencode-docker"     # former location, only used for migration
   local COMPOSE="$DDIR/compose.yml"
-  local NET="ocd-net"
+  local NET="ocd-internal"                      # no internet: out only through the proxy
+  local STATE="$HOME/.local/share/opencode-docker"
 
   # ---------- 1. Background stack ----------
   ocd_require_docker || exit 1
 
   # --stop only stops the stack; it must not create any config files first.
   if [[ "${1:-}" == "--stop" ]]; then
-    docker compose -f "$COMPOSE" down
+    COMPOSE_PROFILES=inspect docker compose -f "$COMPOSE" down
     exit 0
+  fi
+
+  # Host names only; cleared when the proxy containers are recreated.
+  if [[ "${1:-}" == "--traffic" ]]; then
+    COMPOSE_PROFILES=inspect docker compose -f "$COMPOSE" logs --no-log-prefix --no-color proxy proxy-inspect | ocd_traffic_summary
+    exit 0
+  fi
+
+  local INSPECT=""
+  if [[ "${1:-}" == "--inspect" ]]; then
+    INSPECT=1
+    shift
   fi
 
   mkdir -p "$DDIR/searxng"
@@ -284,6 +347,10 @@ YAML
       echo "Created: $DDIR/searxng/settings.yml" >&2
     fi
   fi
+
+  ocd_patch_searxng "$DDIR/searxng/settings.yml"
+  OCD_SETTINGS_HASH="$(shasum < "$DDIR/searxng/settings.yml" | cut -c1-12)"
+  export OCD_SETTINGS_HASH
 
   # Start the stack (no-op when running; applies changes to compose.yml). Quiet unless it fails.
   local out
@@ -364,7 +431,6 @@ YAML
   ocd_patch_config "$DCFG"
 
   # ---------- 4. Start OpenCode ----------
-  local STATE="$HOME/.local/share/opencode-docker"
   mkdir -p "$STATE/data" "$STATE/cache" "$STATE/m2"
   ocd_copy_host_auth "$DATA/auth.json" "$STATE/data/opencode/auth.json"
 
@@ -425,6 +491,20 @@ YAML
     EDITOR_ENV=(-e EDITOR=ocd-editor -e VISUAL=ocd-editor)
   fi
 
+  # Network: everything goes out through the proxy. --inspect uses the decrypting one,
+  # and the container then trusts its CA certificate (never its private key).
+  local PROXY=proxy PROXY_ARGS=() a
+  if [[ -n "$INSPECT" ]]; then
+    PROXY=proxy-inspect
+    ocd_start_inspect "$COMPOSE" "$STATE/inspect" || exit 1
+    PROXY_ARGS=(-v "$STATE/inspect/ca.pem:/oc/inspect-ca.pem:ro"
+      -e NODE_EXTRA_CA_CERTS=/oc/inspect-ca.pem
+      -e SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+      -e REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt)
+  fi
+  while IFS= read -r a; do PROXY_ARGS+=("$a"); done < <(ocd_proxy_args "$PROXY")
+  MOUNTS+=(-v "$DDIR/proxy/entrypoint:/oc/entrypoint:ro")
+
   local pname="${PROJECT##*/}"            # basename, without the subprocess
   pname="${pname//[^a-zA-Z0-9_.-]/-}"     # Docker names allow only [a-zA-Z0-9_.-]
   # Project in the terminal title; the env var below stops the TUI from
@@ -436,6 +516,8 @@ YAML
     "${MOUNTS[@]}" \
     "${GIT_ENV[@]}" \
     ${EDITOR_ENV[@]+"${EDITOR_ENV[@]}"} \
+    "${PROXY_ARGS[@]}" \
+    --entrypoint /oc/entrypoint \
     -w /work \
     -e XDG_CONFIG_HOME=/oc/config \
     -e XDG_DATA_HOME=/oc/data \
@@ -444,7 +526,6 @@ YAML
     -e 'OPENCODE_CLI_CONFIG_CONTENT={"terminal":{"title":false}}' \
     -e DOCKER_HOST=tcp://dind:2375 \
     -e TESTCONTAINERS_HOST_OVERRIDE=dind \
-    --add-host=host.docker.internal:host-gateway \
     "$IMAGE" "$@"
 }
 
