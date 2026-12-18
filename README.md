@@ -50,7 +50,7 @@ The first run builds the image (a few minutes) and starts the background stack. 
 | --- | --- |
 | `ocd` | The launcher script. |
 | `proxy/` | Proxy addon (traffic log) and the entrypoint that points Java at the proxy. |
-| `compose.yml` | Background stack on network `ocd-net`: `proxy` (mitmproxy), `searxng`, `mcp-searxng` (MCP over HTTP), `dind`. |
+| `compose.yml` | Background stack on networks `ocd-net` and `ocd-internal` (no internet): `proxy` (mitmproxy), `proxy-inspect` (only with `--inspect`), `searxng`, `mcp-searxng` (MCP over HTTP), `dind`. |
 | `image/Dockerfile` | Image `ocd-opencode:latest`: JDK 25, Maven, jdtls, OpenCode 2, python-pptx, RTK (OpenCode plugin that compacts shell-command output to save tokens; disable per session with `RTK_DISABLED=1`). Rebuilt automatically when any file in `image/` changes. |
 | `image/mvn` | Maven wrapper that prefers the project's `mvnw`. |
 | `image/ocd-editor` | `$EDITOR` inside the container; hands the file to VS Code on the host. |
