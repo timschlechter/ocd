@@ -9,7 +9,7 @@ setup() {
 }
 
 # Copy of the repo without the generated files: running the script patches
-# searxng/settings.yml and opencode.json, which must not happen to the real ones.
+# searxng/settings.yml and opencode.container.json, which must not happen to the real ones.
 copy_repo() {
   REPO="$TMP/repo"
   mkdir -p "$REPO"
@@ -110,6 +110,17 @@ JSON
   ocd_copy_host_config "$TMP/in.json" "$TMP/out.json"
   [ "$(jq -r '.provider.ollama.options.baseURL' "$TMP/out.json")" = "http://host.docker.internal:11434/v1" ]
   [ "$(jq -r '.provider.other.options.baseURL' "$TMP/out.json")" = "https://host.docker.internal:8080" ]
+}
+
+@test "container config: opencode.json is renamed, an existing new file is kept" {
+  echo old > "$TMP/opencode.json"
+  ocd_rename_config "$TMP/opencode.json" "$TMP/opencode.container.json"
+  [ ! -e "$TMP/opencode.json" ]
+  [ "$(cat "$TMP/opencode.container.json")" = old ]
+  echo other > "$TMP/opencode.json"
+  ocd_rename_config "$TMP/opencode.json" "$TMP/opencode.container.json"
+  [ "$(cat "$TMP/opencode.container.json")" = old ]
+  [ "$(cat "$TMP/opencode.json")" = other ]
 }
 
 @test "host auth: copied once into container state, host file left alone" {

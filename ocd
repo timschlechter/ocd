@@ -18,7 +18,7 @@
 #   proxy/                  proxy addon (traffic log) and entrypoint of the OpenCode container
 #   image/                  image: JDK 25 + jdtls (Java language server) + OpenCode
 #   searxng/settings.yml    SearXNG config (JSON API on), created on first run, not in git
-#   opencode.json           OpenCode container config, created on first run, not in git
+#   opencode.container.json OpenCode container config, created on first run, not in git
 #
 # The script can be sourced (tests do): then it only defines the functions below.
 
@@ -92,6 +92,16 @@ ocd_resolve_project() {
 # Copy of a host OpenCode config, localhost -> host.docker.internal (Ollama on the host).
 ocd_copy_host_config() {
   sed -E 's#(https?://)(localhost|127\.0\.0\.1)#\1host.docker.internal#g' "$1" > "$2"
+}
+
+# Older versions kept the container config as opencode.json in this folder. OpenCode on
+# the host reads that name as project config when started here, and then tries to use the
+# container's SearXNG. Rename it; never overwrite a config that already has the new name.
+ocd_rename_config() {
+  local old="$1" new="$2"
+  [[ -f "$old" && ! -e "$new" ]] || return 0
+  mv "$old" "$new"
+  echo "Renamed: $old -> $new" >&2
 }
 
 # One-time copy of the host OpenCode logins into the container state.
@@ -427,7 +437,8 @@ YAML
   # ---------- 3. OpenCode container config ----------
   local CFG="$HOME/.config/opencode"
   local DATA="$HOME/.local/share/opencode"
-  local DCFG="$DDIR/opencode.json"
+  local DCFG="$DDIR/opencode.container.json"    # not opencode.json: OpenCode on the host would read it
+  ocd_rename_config "$DDIR/opencode.json" "$DCFG"
 
   # Once: from the old location, or a copy of your regular config
   if [[ ! -f "$DCFG" ]]; then

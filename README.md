@@ -54,10 +54,10 @@ The first run builds the image (a few minutes) and starts the background stack. 
 | `image/Dockerfile` | Image `ocd-opencode:latest`: JDK 25, Maven, jdtls, OpenCode 2, python-pptx, RTK (OpenCode plugin that compacts shell-command output to save tokens; disable per session with `RTK_DISABLED=1`). Rebuilt automatically when any file in `image/` changes. |
 | `image/mvn` | Maven wrapper that prefers the project's `mvnw`. |
 | `image/ocd-editor` | `$EDITOR` inside the container; hands the file to VS Code on the host. |
-| `opencode.json` | Container config, generated on first run from your host config (not in git). |
+| `opencode.container.json` | Container config, generated on first run from your host config (not in git). |
 | `searxng/settings.yml` | SearXNG config with a random secret key, generated on first run (not in git). |
 
-The generated `opencode.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied, jdtls enabled, session sharing (public links on opencode.ai) turned off unless you set `share` yourself, and the [Dynamic Context Pruning](https://github.com/Tarquinen/opencode-dynamic-context-pruning) plugin added at a pinned version (drops stale tool output from the context; installed once on first start). Keep a DCP entry with another version to pin your own. Edit it freely afterwards, for example to set `"model": "provider/model"`.
+The generated `opencode.container.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied, jdtls enabled, session sharing (public links on opencode.ai) turned off unless you set `share` yourself, and the [Dynamic Context Pruning](https://github.com/Tarquinen/opencode-dynamic-context-pruning) plugin added at a pinned version (drops stale tool output from the context; installed once on first start). Keep a DCP entry with another version to pin your own. Edit it freely afterwards, for example to set `"model": "provider/model"`.
 
 The VS Code bridge works through a per-session folder shared with the container (`~/.local/share/opencode-docker/edit/<pid>`): `ocd-editor` drops a copy of the file plus a request marker there, `ocd` on the host runs `code --wait` on that copy and signals back when the tab is closed. The host side only opens regular files inside that folder, never symlinks.
 
@@ -79,7 +79,7 @@ The OpenCode container is only on `ocd-internal`, a Docker network without a rou
 - Git on the host runs code from `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases, filters) and from hooks. Those are mounted read-only: `.git/config`, `.git/hooks` and a `core.hooksPath` inside the project (e.g. husky). Commits work; git commands that write config (`git remote add`, `git config`) fail in the container, run them on the host.
 - Other files your host tools execute are still writable: `mvnw` and `.mvn/`, `.envrc`, `.vscode/tasks.json`, `.idea/` run configurations, `package.json` scripts. Review agent changes to those before running them on the host.
 - `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit what the VM sees in Docker Desktop under **Settings → Resources → File sharing**: remove `/Users` and add only
-  - the folder with your projects (and this repo, which holds `opencode.json` and `searxng/`), e.g. `~/code`
+  - the folder with your projects (and this repo, which holds `opencode.container.json` and `searxng/`), e.g. `~/code`
   - `~/.config/opencode` (for `agents/`)
   - `~/.local/share` (for `opencode/auth.json` and `opencode-docker/`)
 
