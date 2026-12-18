@@ -455,7 +455,7 @@ SH
   PATH="$TMP/bin:$PATH" run "$REPO/ocd" no-such-folder
   [ "$status" -eq 1 ]
   [[ "$output" == *"no such folder: no-such-folder"* ]]
-  ! grep -q "^run " "$TMP/docker.log"
+  [ "$(cat "$TMP/docker.log")" = "info" ]        # no stack start or image build first
 }
 
 @test "a project folder with spaces gets a usable container name" {

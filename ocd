@@ -76,6 +76,19 @@ ocd_check_project() {
   fi
 }
 
+# Print the project folder: the first argument when it is a folder, else the current one.
+# Any other non-option argument is an error, and too broad folders are refused.
+ocd_resolve_project() {
+  local p
+  if [[ $# -gt 0 && "$1" != -* && ! -d "$1" ]]; then
+    echo "Error: no such folder: $1" >&2
+    return 1
+  fi
+  if [[ $# -gt 0 && -d "$1" ]]; then p="$(cd "$1" && pwd)"; else p="$(pwd)"; fi
+  ocd_check_project "$p" || return 1
+  echo "$p"
+}
+
 # Copy of a host OpenCode config, localhost -> host.docker.internal (Ollama on the host).
 ocd_copy_host_config() {
   sed -E 's#(https?://)(localhost|127\.0\.0\.1)#\1host.docker.internal#g' "$1" > "$2"
@@ -332,6 +345,13 @@ main() {
     shift
   fi
 
+  # ---------- 2. Project folder ----------
+  # Checked before the stack starts or the image is built, so a typo fails at once.
+  local PROJECT=""
+  if [[ "${1:-}" != "--prune" && "${1:-}" != "--rebuild" ]]; then
+    PROJECT="$(ocd_resolve_project "$@")" || exit 1
+  fi
+
   mkdir -p "$DDIR/searxng"
 
   if [[ ! -f "$DDIR/searxng/settings.yml" ]]; then
@@ -401,20 +421,8 @@ YAML
     fi
   fi
 
-  # ---------- 2. Project folder ----------
-  if [[ $# -gt 0 && "${1:-}" != -* && ! -d "$1" ]]; then
-    echo "Error: no such folder: $1" >&2
-    exit 1
-  fi
-
-  local PROJECT
-  if [[ $# -gt 0 && -d "$1" ]]; then
-    PROJECT="$(cd "$1" && pwd)"
-    shift
-  else
-    PROJECT="$(pwd)"
-  fi
-  ocd_check_project "$PROJECT" || exit 1
+  # What is left after the project folder goes to OpenCode
+  if [[ $# -gt 0 && -d "$1" ]]; then shift; fi
 
   # ---------- 3. OpenCode container config ----------
   local CFG="$HOME/.config/opencode"
