@@ -133,21 +133,27 @@ ocd_patch_config() {
     fi
   fi
 
-  # Own check: a config that already has SearXNG must still get the deny, and an existing deny is kept, not duplicated.
+  # Own check: a config that already has SearXNG must still get the deny. In OpenCode the
+  # last matching rule wins, so the deny must come after every rule that can match
+  # websearch (wildcards included); otherwise it moves to the end.
   if ! jq -e '
       if (.permissions | type) == "array" then
-        ([.permissions[] | select(type == "object")]
-         | map(select(.action == "websearch" and .resource == "*" and .effect == "deny")) | length > 0)
+        ([.permissions[] | select(type == "object" and ((.action // "") | . == "websearch" or contains("*")))] | last)
+        | .action == "websearch" and .resource == "*" and .effect == "deny"
       else
-        (.permission.websearch? // "none") == "deny"
+        (.permission | type) == "object"
+        and ([.permission | to_entries[] | select(.key == "websearch" or (.key | contains("*")))] | last
+             | .key == "websearch" and .value == "deny")
       end' \
       "$cfg" >/dev/null 2>&1; then
+    # shellcheck disable=SC2016  # $deny is a jq variable
     if ocd_patch_json "$cfg" '
       if has("permissions") then
-        .permissions += [ { "action": "websearch", "resource": "*", "effect": "deny" } ]
+        { "action": "websearch", "resource": "*", "effect": "deny" } as $deny
+        | .permissions = [ (.permissions // [])[] | select(. != $deny) ] + [ $deny ]
       else
         (if (.permission | type) == "string" then .permission = { "*": .permission } else . end)
-        | .permission.websearch = "deny"
+        | .permission = ((.permission // {}) | del(.websearch)) + { "websearch": "deny" }
       end
     '; then
       echo "Turned off websearch (Exa) in $cfg" >&2

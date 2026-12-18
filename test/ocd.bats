@@ -247,6 +247,24 @@ JSON
   [ "$(jq -r '.permission["*"]' "$TMP/c.json")" = "ask" ]
 }
 
+@test "patch: the websearch deny ends up after any later rule that would win" {
+  cat > "$TMP/c.json" <<'JSON'
+{ "permissions": [ { "action": "websearch", "resource": "*", "effect": "deny" },
+                   { "action": "websearch", "resource": "*", "effect": "allow" },
+                   { "action": "*", "resource": "*", "effect": "allow" } ] }
+JSON
+  ocd_patch_config "$TMP/c.json" 2>/dev/null
+  [ "$(jq -c '.permissions[-1]' "$TMP/c.json")" = '{"action":"websearch","resource":"*","effect":"deny"}' ]
+  [ "$(jq '.permissions | length' "$TMP/c.json")" -eq 3 ]
+  echo '{ "permission": { "websearch": "deny", "*": "allow" } }' > "$TMP/v1.json"
+  ocd_patch_config "$TMP/v1.json" 2>/dev/null
+  [ "$(jq -c '.permission' "$TMP/v1.json")" = '{"*":"allow","websearch":"deny"}' ]
+  cp "$TMP/v1.json" "$TMP/first.json"
+  run ocd_patch_config "$TMP/v1.json"
+  [ -z "$output" ]
+  cmp "$TMP/first.json" "$TMP/v1.json"
+}
+
 # ---------- editor bridge, host side ----------
 
 # Fake `code`: logs the file it was asked to open and appends a line to it.
