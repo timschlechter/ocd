@@ -7,7 +7,8 @@
 #   ocd ~/dev/myapp     -> that folder
 #   ocd --inspect [...] -> same, but read along with the traffic (decrypts TLS, web UI)
 #   ocd --mount ~/dev/lib [...] -> also mount that folder, read-only, at /mounts/lib;
-#                          repeatable, add :rw to make it writable
+#                          repeatable, add :rw to make it writable. Fixed mounts per
+#                          project folder: ~/.config/ocd/mounts (see README.md)
 #   ocd --traffic       -> list the hosts contacted so far, per container
 #   ocd --stop          -> stop the background stack
 #   ocd --rebuild       -> update everything: rebuild the image (latest OpenCode and jdtls),
@@ -113,8 +114,9 @@ ocd_resolve_project() {
 # Read-only unless :rw is given. Same refusals as for the project folder. Writable is also
 # refused where it would get around the read-only .git/config and hooks (ocd_git_guard):
 # a folder that overlaps the project, or one inside a .git folder.
+# A folder given twice is mounted once, as given first.
 ocd_extra_mounts() {
-  local project spec dir mode name base n used=$'\n'
+  local project spec dir mode name base n used=$'\n' d dup done=()
   project="$(cd "$1" && pwd -P)" || return 1; shift
   for spec in "$@"; do
     mode=ro dir="$spec"
@@ -132,6 +134,10 @@ ocd_extra_mounts() {
       echo "Error: Docker cannot mount a folder with a colon in its path: $dir" >&2
       return 1
     fi
+    dup=""
+    for d in ${done[@]+"${done[@]}"}; do if [[ "$d" -ef "$dir" ]]; then dup=1; fi; done
+    if [[ -n "$dup" ]]; then continue; fi
+    done+=("$dir")
     if [[ "$mode" == rw ]]; then
       if ocd_within "$dir" "$project" || ocd_within "$project" "$dir"; then
         echo "Refusing: $dir overlaps the project folder, mount it without :rw." >&2
@@ -148,6 +154,49 @@ ocd_extra_mounts() {
     used+="$name"$'\n'
     printf '%s\t/mounts/%s\t%s\n' "$dir" "$name" "$mode"
   done
+}
+
+# Fixed mounts for a project: print the lines of its section in the mounts file, for
+# ocd_extra_mounts. Usage: ocd_config_mounts <file> <project>. The file looks like this:
+#   [~/code/app]
+#   ~/code/lib
+#   ~/code/api:rw
+# Only the project folder itself matches, not folders inside it.
+ocd_config_mounts() {
+  local file="$1" project="$2" line n=0 section="" match=""
+  [[ -f "$file" ]] || return 0
+  # The agent can write in the project: it must not be able to give itself folders
+  if ocd_within "$(readlink -f "$file")" "$project"; then
+    echo "Refusing: $file is stored inside the project folder, where the agent can change it." >&2
+    return 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n + 1))
+    line="${line#"${line%%[![:space:]]*}"}"      # trim both ends
+    line="${line%"${line##*[![:space:]]}"}"
+    case "$line" in
+      ''|'#'*) continue ;;
+      '['*']') section=1 line="${line#[}" line="${line%]}" ;;
+      *)
+        if [[ -z "$section" ]]; then
+          echo "Error: $file line $n: start with a project folder, like [~/code/app]." >&2
+          return 1
+        fi
+        section=0 ;;
+    esac
+    # shellcheck disable=SC2088  # a literal ~ in the file
+    if [[ "$line" == "~" || "$line" == "~/"* ]]; then line="$HOME${line#\~}"; fi
+    if [[ "$line" != /* ]]; then
+      echo "Error: $file line $n: write the full path, starting with / or ~/." >&2
+      return 1
+    fi
+    if [[ "$section" == 1 ]]; then
+      match=""
+      if [[ "$line" -ef "$project" ]]; then match=1; fi
+    elif [[ -n "$match" ]]; then
+      printf '%s\n' "$line"
+    fi
+  done < "$file"
 }
 
 # Copy of a host OpenCode config, localhost -> host.docker.internal (Ollama on the host).
@@ -631,7 +680,16 @@ main() {
   local PROJECT="" EXTRA_MOUNTS=""
   if [[ "${1:-}" != "--prune" && "${1:-}" != "--rebuild" ]]; then
     PROJECT="$(ocd_resolve_project "$@")" || exit 1
-    EXTRA_MOUNTS="$(ocd_extra_mounts "$PROJECT" ${EXTRA[@]+"${EXTRA[@]}"})" || exit 1
+    # Fixed mounts come after --mount, so --mount decides on :rw for the same folder
+    local MOUNTS_FILE="$HOME/.config/ocd/mounts" FIXED m
+    FIXED="$(ocd_config_mounts "$MOUNTS_FILE" "$PROJECT")" || exit 1
+    while IFS= read -r m; do
+      if [[ -n "$m" ]]; then EXTRA+=("$m"); fi
+    done <<< "$FIXED"
+    if ! EXTRA_MOUNTS="$(ocd_extra_mounts "$PROJECT" ${EXTRA[@]+"${EXTRA[@]}"})"; then
+      if [[ -n "$FIXED" ]]; then echo "Folders for this project also come from $MOUNTS_FILE." >&2; fi
+      exit 1
+    fi
   fi
 
   mkdir -p "$DDIR/searxng"

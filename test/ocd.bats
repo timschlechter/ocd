@@ -727,3 +727,55 @@ start_ocd() {  # start_ocd [--inspect], with fake docker and open; run line ends
   [[ "$output" == *"needs a folder"* ]]
   ! grep -qv '^info$' "$TMP/docker.log"
 }
+
+@test "fixed mounts: only the section of this project, ~ and spaces work" {
+  HOME="$TMP/home"; mkdir -p "$HOME/app/sub" "$HOME/other"
+  printf '# comment\n[~/other]\n~/no\n\n [~/app/] \n  ~/my lib:rw  \n/abs\r\n[~/other]\n~/no\n[~/app]\n~/last' > "$TMP/mounts"
+  run ocd_config_mounts "$TMP/mounts" "$HOME/app"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "$HOME/my lib:rw" /abs "$HOME/last")" ]
+  run ocd_config_mounts "$TMP/mounts" "$HOME/app/sub"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run ocd_config_mounts "$TMP/missing" "$HOME/app"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "fixed mounts: errors name the line, a file inside the project is refused" {
+  mkdir -p "$TMP/app"
+  printf '~/lib\n' > "$TMP/mounts"
+  run ocd_config_mounts "$TMP/mounts" "$TMP/app"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"line 1: start with a project folder"* ]]
+  printf '[%s]\n../lib\n' "$TMP/app" > "$TMP/mounts"
+  run ocd_config_mounts "$TMP/mounts" "$TMP/app"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"line 2: write the full path"* ]]
+  mv "$TMP/mounts" "$TMP/app/mounts"; ln -s "$TMP/app/mounts" "$TMP/mounts"
+  run ocd_config_mounts "$TMP/mounts" "$TMP/app"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"inside the project folder"* ]]
+}
+
+@test "fixed mounts reach docker run, --mount wins for the same folder" {
+  mkdir -p "$TMP/home/.config/ocd" "$TMP/lib" "$TMP/api"
+  T="$(cd "$TMP" && pwd -P)"
+  printf '[~/app]\n%s\n%s:rw\n' "$TMP/lib" "$TMP/api" > "$TMP/home/.config/ocd/mounts"
+  start_ocd --mount "$TMP/api"
+  [ "$status" -eq 0 ]
+  [[ "$RUN" == *"-v $T/lib:/mounts/lib:ro "* ]]
+  [[ "$RUN" == *"-v $T/api:/mounts/api:ro "* ]]
+  [[ "$RUN" != *"/mounts/api-2"* && "$RUN" != *"/mounts/api:rw"* ]]
+}
+
+@test "fixed mounts: a missing folder stops ocd and names the file" {
+  mkdir -p "$TMP/home/.config/ocd" "$TMP/home/app"
+  printf '[~/app]\n~/gone\n' > "$TMP/home/.config/ocd/mounts"
+  fake_docker
+  HOME="$TMP/home" PATH="$TMP/bin:$PATH" run "$REPO/ocd" "$TMP/home/app"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no such folder to mount: $TMP/home/gone"* ]]
+  [[ "$output" == *".config/ocd/mounts"* ]]
+  [ "$(cat "$TMP/docker.log")" = "info" ]
+}

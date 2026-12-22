@@ -70,7 +70,18 @@ ocd --mount ~/code/lib --mount ~/code/api:rw ~/code/app
 
 Each folder appears in the container as `/mounts/<name>` (here `/mounts/lib` and `/mounts/api`; a second folder with the same name becomes `<name>-2`). It is read-only unless you add `:rw`. The home folder, its ancestors and its dot folders are refused, as for the project folder. A writable folder gets the same git protection as the project (see Security notes). `:rw` is refused for a folder that overlaps the project or lies inside a `.git` folder.
 
-The folders are mounted for that session only. Docker Desktop must be allowed to share them (see Security notes).
+To always mount folders with a project, list them in `~/.config/ocd/mounts`:
+
+```
+# project folder, then the folders to mount with it
+[~/code/app]
+~/code/lib
+~/code/api:rw
+```
+
+They are added whenever you start `ocd` for exactly that project folder (not for folders inside it), next to any `--mount` you give. For a folder in both, `--mount` decides whether it is writable. Use full paths, starting with `/` or `~/`. Keep the file itself out of folders the agent can write to.
+
+Folders given with `--mount` are mounted for that session only. Docker Desktop must be allowed to share them (see Security notes).
 
 ## Skills
 
