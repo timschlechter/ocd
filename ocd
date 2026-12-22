@@ -6,6 +6,8 @@
 #   ocd                 -> current folder
 #   ocd ~/dev/myapp     -> that folder
 #   ocd --inspect [...] -> same, but read along with the traffic (decrypts TLS, web UI)
+#   ocd --mount ~/dev/lib [...] -> also mount that folder, read-only, at /mounts/lib;
+#                          repeatable, add :rw to make it writable
 #   ocd --traffic       -> list the hosts contacted so far, per container
 #   ocd --stop          -> stop the background stack
 #   ocd --rebuild       -> update everything: rebuild the image (latest OpenCode and jdtls),
@@ -65,13 +67,13 @@ ocd_set_title() {
 # Refuse project folders that would expose far too much: the home folder
 # itself, any of its ancestors (/Users), its dot folders (~/.ssh, ~/.m2) and
 # the filesystem root. Symlinks are resolved first, so a link that points at
-# a sensitive folder is caught too.
+# a sensitive folder is caught too. $2 says what the folder is for, in the message.
 ocd_check_project() {
-  local p h
+  local p h what="${2:-a project folder}"
   p="$(cd "$1" 2>/dev/null && pwd -P)" || p="$1"
   h="$(cd "$HOME" 2>/dev/null && pwd -P)" || h="$HOME"   # resolve both: on macOS /var -> /private/var
   if [[ "$p" == "$h" || "$p" == "/" || "$h" == "$p"/* || "$p" == "$h"/.* ]]; then
-    echo "Refusing: $1 is too broad as a project folder." >&2
+    echo "Refusing: $1 is too broad as $what." >&2
     return 1
   fi
 }
@@ -87,6 +89,48 @@ ocd_resolve_project() {
   if [[ $# -gt 0 && -d "$1" ]]; then p="$(cd "$1" && pwd)"; else p="$(pwd)"; fi
   ocd_check_project "$p" || return 1
   echo "$p"
+}
+
+# Check the --mount folders and print one line for each: host path, container path and
+# mode (ro or rw), tab-separated. Usage: ocd_extra_mounts <project> <folder[:ro|:rw]>...
+# Read-only unless :rw is given. Same refusals as for the project folder. Writable is also
+# refused where it would get around the read-only .git/config and hooks (ocd_git_guard):
+# a folder that overlaps the project, or one inside a .git folder.
+ocd_extra_mounts() {
+  local project spec dir mode name base n used=$'\n'
+  project="$(cd "$1" && pwd -P)" || return 1; shift
+  for spec in "$@"; do
+    mode=ro dir="$spec"
+    case "$spec" in
+      *:ro) dir="${spec%:ro}" ;;
+      *:rw) dir="${spec%:rw}" mode=rw ;;
+    esac
+    if [[ ! -d "$dir" ]]; then
+      echo "Error: no such folder to mount: $dir" >&2
+      return 1
+    fi
+    ocd_check_project "$dir" "an extra mount" || return 1
+    dir="$(cd "$dir" && pwd -P)" || return 1
+    if [[ "$dir" == *:* ]]; then
+      echo "Error: Docker cannot mount a folder with a colon in its path: $dir" >&2
+      return 1
+    fi
+    if [[ "$mode" == rw ]]; then
+      if [[ "$dir/" == "$project"/* || "$project/" == "$dir"/* ]]; then
+        echo "Refusing: $dir overlaps the project folder, mount it without :rw." >&2
+        return 1
+      fi
+      if [[ "$dir/" == */.git/* ]]; then
+        echo "Refusing: $dir is inside a .git folder, mount it without :rw." >&2
+        return 1
+      fi
+    fi
+    # Two folders with the same name: lib, lib-2, ...
+    base="${dir##*/}" name="${dir##*/}" n=2
+    while [[ "$used" == *$'\n'"$name"$'\n'* ]]; do name="$base-$n"; n=$((n + 1)); done
+    used+="$name"$'\n'
+    printf '%s\t/mounts/%s\t%s\n' "$dir" "$name" "$mode"
+  done
 }
 
 # Copy of a host OpenCode config, localhost -> host.docker.internal (Ollama on the host).
@@ -376,17 +420,29 @@ main() {
     exit 0
   fi
 
-  local INSPECT=""
-  if [[ "${1:-}" == "--inspect" ]]; then
-    INSPECT=1
+  # Options for ocd itself come before the project folder; what follows it goes to OpenCode.
+  local INSPECT="" EXTRA=()
+  while [[ "${1:-}" == "--inspect" || "${1:-}" == "--mount" || "${1:-}" == "--mount="* ]]; do
+    case "$1" in
+      --inspect) INSPECT=1 ;;
+      --mount=*) EXTRA+=("${1#--mount=}") ;;
+      --mount)
+        if [[ $# -lt 2 ]]; then
+          echo "Error: --mount needs a folder." >&2
+          exit 1
+        fi
+        EXTRA+=("$2")
+        shift ;;
+    esac
     shift
-  fi
+  done
 
   # ---------- 2. Project folder ----------
   # Checked before the stack starts or the image is built, so a typo fails at once.
-  local PROJECT=""
+  local PROJECT="" EXTRA_MOUNTS=""
   if [[ "${1:-}" != "--prune" && "${1:-}" != "--rebuild" ]]; then
     PROJECT="$(ocd_resolve_project "$@")" || exit 1
+    EXTRA_MOUNTS="$(ocd_extra_mounts "$PROJECT" ${EXTRA[@]+"${EXTRA[@]}"})" || exit 1
   fi
 
   mkdir -p "$DDIR/searxng"
@@ -501,7 +557,6 @@ YAML
   # Git: pass your name and email from the host (no SSH keys: you push from the host yourself).
   # safe.directory avoids "dubious ownership", because /work is owned by another user.
   local GIT_ENV=(
-    -e GIT_CONFIG_COUNT=1
     -e GIT_CONFIG_KEY_0=safe.directory
     -e GIT_CONFIG_VALUE_0=/work
   )
@@ -518,6 +573,21 @@ YAML
   while IFS= read -r p; do
     MOUNTS+=(-v "$p:/work/${p#"$PROJECT"/}:ro")
   done < <(ocd_git_guard "$PROJECT")
+
+  # Extra folders (--mount); a writable one gets the same git guard as the project
+  local src dst mode safe=1
+  while IFS=$'\t' read -r src dst mode; do
+    [[ -n "$src" ]] || continue
+    MOUNTS+=(-v "$src:$dst:$mode")
+    GIT_ENV+=(-e "GIT_CONFIG_KEY_$safe=safe.directory" -e "GIT_CONFIG_VALUE_$safe=$dst")
+    safe=$((safe + 1))
+    echo "Mounted: $src -> $dst ($mode)" >&2
+    [[ "$mode" == rw ]] || continue
+    while IFS= read -r p; do
+      MOUNTS+=(-v "$p:$dst/${p#"$src"/}:ro")
+    done < <(ocd_git_guard "$src")
+  done <<< "$EXTRA_MOUNTS"
+  GIT_ENV+=(-e "GIT_CONFIG_COUNT=$safe")
 
   # Warn when the git dir lies outside the project folder (repo higher up, or a worktree)
   if command -v git >/dev/null && git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then

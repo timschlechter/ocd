@@ -4,7 +4,7 @@ Run [OpenCode](https://opencode.ai) (terminal version) in a Docker container tha
 
 ## Why
 
-- **Confinement**: the agent sees and modifies only the project folder, mounted at `/work`. Your home folder, SSH keys and the host Docker socket stay outside.
+- **Confinement**: the agent sees and modifies only the project folder, mounted at `/work`, plus folders you add with `--mount`. Your home folder, SSH keys and the host Docker socket stay outside.
 - **Private search**: a local SearXNG is wired in as an MCP server; OpenCode's built-in websearch (Exa) is denied.
 - **Visible traffic**: the container has no direct internet access; everything goes out through a local proxy that logs which hosts are contacted (`ocd --traffic`). `ocd --inspect` also shows what is in the requests.
 - **Java ready**: JDK 25, Maven (uses the project's `mvnw` when present), and jdtls as language server.
@@ -36,6 +36,7 @@ ocd                 # current folder as project
 ocd ~/path/project  # given folder as project
 ocd . debug config  # extra args are passed through to opencode
 ocd --inspect       # same as ocd, but read along with the traffic in a web UI
+ocd --mount ~/code/lib  # also mount another folder (see Extra folders)
 ocd --traffic       # list the hosts contacted so far, per container
 ocd --stop          # stop the background stack
 ocd --rebuild       # update everything: new OpenCode and jdtls, new stack images
@@ -62,6 +63,18 @@ The generated `opencode.container.json` is a copy of your host config with `loca
 The VS Code bridge works through a per-session folder shared with the container (`~/.local/share/opencode-docker/edit/<pid>`): `ocd-editor` drops a copy of the file plus a request marker there, `ocd` on the host runs `code --wait` on that copy and signals back when the tab is closed. The host side only opens regular files inside that folder, never symlinks.
 
 Container state (sessions, caches, Maven repository) lives in `~/.local/share/opencode-docker/`, separate from your regular OpenCode data.
+
+## Extra folders
+
+`--mount` gives the agent access to folders outside the project. Repeat it for more folders, and put it before the project folder:
+
+```bash
+ocd --mount ~/code/lib --mount ~/code/api:rw ~/code/app
+```
+
+Each folder appears in the container as `/mounts/<name>` (here `/mounts/lib` and `/mounts/api`; a second folder with the same name becomes `<name>-2`). It is read-only unless you add `:rw`. The home folder, its ancestors and its dot folders are refused, as for the project folder. In a writable folder that is a git repo, `.git/config` and the hooks stay read-only. `:rw` is refused for a folder that overlaps the project or lies inside a `.git` folder.
+
+The folders are mounted for that session only. Docker Desktop must be allowed to share them (see Security notes).
 
 ## Skills
 

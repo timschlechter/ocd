@@ -607,3 +607,65 @@ start_ocd() {  # start_ocd [--inspect], with fake docker and open; run line ends
   [[ "$RUN" != *"$pw"* ]]
   [ "$(cat "$TMP/opened")" = "http://localhost:8889/?token=$pw" ]
 }
+
+# ---------- extra mounts ----------
+
+@test "extra mounts: read-only by default, :rw on request, same names numbered" {
+  mkdir -p "$TMP/app" "$TMP/a/lib" "$TMP/b/lib" "$TMP/my docs"
+  T="$(cd "$TMP" && pwd -P)"
+  run ocd_extra_mounts "$TMP/app" "$TMP/a/lib" "$TMP/b/lib:rw" "$TMP/my docs:ro"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$(printf '%s\t/mounts/lib\tro' "$T/a/lib")" ]
+  [ "${lines[1]}" = "$(printf '%s\t/mounts/lib-2\trw' "$T/b/lib")" ]
+  [ "${lines[2]}" = "$(printf '%s\t/mounts/my docs\tro' "$T/my docs")" ]
+  run ocd_extra_mounts "$TMP/app"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "extra mounts: missing and too broad folders are refused" {
+  HOME="$TMP/home"; mkdir -p "$HOME/.ssh" "$HOME/app"
+  ln -s "$HOME/.ssh" "$HOME/keys"
+  for d in "$TMP/missing" "$HOME" "$HOME/.ssh" "$HOME/keys" "$TMP" /; do
+    run ocd_extra_mounts "$HOME/app" "$d"
+    [ "$status" -eq 1 ]
+  done
+}
+
+@test "extra mounts: writable is refused where it bypasses the git guard" {
+  mkdir -p "$TMP/code/app/sub" "$TMP/code/other/.git/hooks"
+  for d in code code/app code/app/sub code/other/.git code/other/.git/hooks; do
+    run ocd_extra_mounts "$TMP/code/app" "$TMP/$d:rw"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"without :rw"* ]]
+    run ocd_extra_mounts "$TMP/code/app" "$TMP/$d"
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "--mount: folders reach docker run, writable repos keep the git guard" {
+  mkdir -p "$TMP/lib"
+  new_repo "$TMP/rw"
+  T="$(cd "$TMP" && pwd -P)"
+  start_ocd --mount "$TMP/lib" --mount="$TMP/rw:rw"
+  [ "$status" -eq 0 ]
+  [[ "$RUN" == *"-v $T/lib:/mounts/lib:ro "* ]]
+  [[ "$RUN" == *"-v $T/rw:/mounts/rw:rw "* ]]
+  [[ "$RUN" == *"-v $T/rw/.git/config:/mounts/rw/.git/config:ro "* ]]
+  [[ "$RUN" == *"-v $T/rw/.git/hooks:/mounts/rw/.git/hooks:ro "* ]]
+  [[ "$RUN" == *"GIT_CONFIG_VALUE_2=/mounts/rw "* ]]
+  [[ "$RUN" == *"GIT_CONFIG_COUNT=3 "* ]]
+  [[ "$RUN" == *"/home/app:/work "* ]]
+  [[ "$RUN" != *"--mount"* ]]
+}
+
+@test "--mount: a missing folder or argument fails before the stack starts" {
+  fake_docker
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd" --mount "$TMP/nope" "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no such folder to mount"* ]]
+  PATH="$TMP/bin:$PATH" run "$REPO/ocd" --mount
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs a folder"* ]]
+  ! grep -qv '^info$' "$TMP/docker.log"
+}
