@@ -319,55 +319,61 @@ wait_for() {  # wait_for <file>, up to 5 s
   return 1
 }
 
-@test "bridge: opens a requested file and signals done" {
-  fake_code
-  d="$TMP/edit"; mkdir -p "$d"
+start_bridge() {  # start_bridge: session folder in $d, loop running
+  d="$TMP/edit"; mkdir -p "$d/files" "$d/host"
   ocd_bridge_loop "$d" </dev/null 3>&- &
   BRIDGE_PID=$!
   BRIDGE_DIR="$d"
-  wait_for "$d/.alive"
-  echo "hello" > "$d/note.md"; : > "$d/note.md.req"
-  wait_for "$d/note.md.done"
-  [ "$(cat "$d/note.md")" = "$(printf 'hello\nedited')" ]
-  [ ! -e "$d/note.md.req" ]
 }
 
-@test "bridge: never opens a symlink, still signals done" {
+@test "bridge: opens a requested file and signals done outside the container's folder" {
   fake_code
-  d="$TMP/edit"; mkdir -p "$d"
+  start_bridge
+  wait_for "$d/host/.alive"
+  echo "hello" > "$d/files/note.md"; : > "$d/files/note.md.req"
+  wait_for "$d/host/note.md.done"
+  [ "$(cat "$d/files/note.md")" = "$(printf 'hello\nedited')" ]
+  [ "$(ls -A "$d/files")" = "note.md" ]
+}
+
+@test "bridge: never opens a symlink or a workspace, still signals done" {
+  fake_code
+  start_bridge
   echo "secret" > "$TMP/host-file"
-  ln -s "$TMP/host-file" "$d/evil"
-  ocd_bridge_loop "$d" </dev/null 3>&- &
-  BRIDGE_PID=$!
-  BRIDGE_DIR="$d"
-  : > "$d/evil.req"
-  wait_for "$d/evil.done"
+  ln -s "$TMP/host-file" "$d/files/evil"
+  echo '{}' > "$d/files/x.Code-Workspace"
+  : > "$d/files/evil.req"; : > "$d/files/x.Code-Workspace.req"
+  wait_for "$d/host/evil.done"
+  wait_for "$d/host/x.Code-Workspace.done"
   [ ! -e "$TMP/code.log" ]
   [ "$(cat "$TMP/host-file")" = "secret" ]
 }
 
-@test "bridge: replaces a symlinked .alive instead of touching its target" {
-  d="$TMP/edit"; mkdir -p "$d"
-  echo "x" > "$TMP/target"; touch -t 200001010000 "$TMP/target"
-  touch -t 200001010000 "$TMP/marker"   # anything newer than this was touched
-  ln -s "$TMP/target" "$d/.alive"
-  ocd_bridge_loop "$d" </dev/null 3>&- &
-  BRIDGE_PID=$!
-  BRIDGE_DIR="$d"
-  sleep 1
-  [ ! -L "$d/.alive" ]
+@test "bridge: planted .alive and .done symlinks create or touch nothing elsewhere" {
+  fake_code
+  start_bridge
+  echo "x" > "$TMP/target"; touch -t 200001010000 "$TMP/target" "$TMP/marker"
+  ln -s "$TMP/target" "$d/files/.alive"
+  ln -s "$TMP/created" "$d/files/a.done"; ln -s "$TMP/created" "$d/files/b.done"
+  echo "hi" > "$d/files/a"
+  : > "$d/files/a.req"; : > "$d/files/b.req"      # b does not exist
+  wait_for "$d/host/a.done"
+  wait_for "$d/host/b.done"
+  [ ! -e "$TMP/created" ]
   [ -z "$(find "$TMP/target" -newer "$TMP/marker")" ]
 }
 
 @test "stale editor-bridge folders are removed, active ones kept" {
   d="$TMP/state/edit"
-  mkdir -p "$d/old" "$d/fresh" "$d/noalive"
-  touch -t 200001010000 "$d/old/.alive"   # old -> no live bridge
-  touch "$d/fresh/.alive"                 # fresh -> a session is running
+  mkdir -p "$d/old/host" "$d/fresh/host" "$d/oldlayout" "$d/noalive"
+  touch -t 200001010000 "$d/old/host/.alive"   # old -> no live bridge
+  touch "$d/fresh/host/.alive"                 # fresh -> a session is running
+  touch "$d/oldlayout/.alive"                  # a session started by an older ocd
   ocd_clean_stale_edit "$TMP/state"
   [ ! -e "$d/old" ]
   [ -e "$d/fresh" ]
-  [ ! -e "$d/noalive" ]                   # no .alive at all
+  [ -e "$d/oldlayout" ]
+  [ ! -e "$d/noalive" ]                        # no .alive at all
 }
 
 # ---------- git guard ----------

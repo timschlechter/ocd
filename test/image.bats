@@ -66,15 +66,20 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
 
 @test "editor bridge round trip: container edits, host code changes it, result comes back" {
   source "$ROOT/ocd"
-  mkdir -p "$TMP/bin" "$TMP/edit"
+  mkdir -p "$TMP/bin" "$TMP/edit/files" "$TMP/edit/host"
   printf '#!/bin/sh\necho "edited on host" >> "$2"\n' > "$TMP/bin/code"
   chmod +x "$TMP/bin/code"
+  cp "$ROOT/image/ocd-editor" "$TMP/bin/"; chmod +x "$TMP/bin/ocd-editor"   # current version, also when the image is outdated
   PATH="$TMP/bin:$PATH" ocd_bridge_loop "$TMP/edit" </dev/null 3>&- &
   pid=$!
   echo "original" > "$TMP/note.txt"
-  run docker run --rm -v "$TMP:/work" -v "$TMP/edit:/oc/edit" --entrypoint ocd-editor "$IMAGE" /work/note.txt
+  run docker run --rm -v "$TMP:/work" -v "$TMP/edit/files:/oc/edit" -v "$TMP/edit/host:/oc/edit-host:ro" \
+    -v "$TMP/bin/ocd-editor:/usr/local/bin/ocd-editor:ro" --entrypoint sh "$IMAGE" -c '
+      ocd-editor /work/note.txt || exit 1
+      touch /oc/edit-host/x 2>/dev/null || echo HOST_SIDE_BLOCKED'
   rm -rf "$TMP/edit"; wait "$pid"
   [ "$status" -eq 0 ]
+  [ "$output" = HOST_SIDE_BLOCKED ]
   [ "$(cat "$TMP/note.txt")" = "$(printf 'original\nedited on host')" ]
 }
 

@@ -2,12 +2,14 @@
 # ocd-editor: $EDITOR in the container. Opens the file in VS Code on the host.
 #
 # How: copy to /oc/edit (shared with the host) plus a request <name>.req.
-# ocd on the host sees the request, runs `code --wait` and creates <name>.done
-# once you close the tab. Then the copy is written back to the original.
-# ocd keeps /oc/edit/.alive fresh while the bridge runs.
+# ocd on the host sees the request, runs `code --wait` and creates
+# /oc/edit-host/<name>.done (read-only in here) once you close the tab. Then the
+# copy is written back to the original.
+# ocd keeps /oc/edit-host/.alive fresh while the bridge runs.
 
 dir=/oc/edit
-alive() { [ -n "$(find "$dir/.alive" -mmin -0.1 2>/dev/null)" ]; }
+host=/oc/edit-host
+alive() { [ -n "$(find "$host/.alive" -mmin -0.1 2>/dev/null)" ]; }
 
 [ $# -ge 1 ] || { echo "usage: ocd-editor <file>" >&2; exit 2; }
 for a; do f="$a"; done   # last argument is the file
@@ -21,7 +23,7 @@ name="$(date +%s)-$$-$(basename "$f")"
 if [ -f "$f" ]; then cp "$f" "$dir/$name"; else : > "$dir/$name"; fi
 : > "$dir/$name.req"
 
-while [ ! -e "$dir/$name.done" ]; do
+while [ ! -e "$host/$name.done" ]; do
   if ! alive; then
     echo "ocd-editor: lost connection to the host, changes not applied" >&2
     rm -f "$dir/$name" "$dir/$name.req"
@@ -35,9 +37,9 @@ done
 # the write can never leave it half-written.
 tmp="$(mktemp "$f.XXXXXX")"
 if cp "$dir/$name" "$tmp" && mv "$tmp" "$f"; then
-  rm -f "$dir/$name" "$dir/$name.req" "$dir/$name.done"
+  rm -f "$dir/$name" "$dir/$name.req"
 else
-  rm -f "$tmp" "$dir/$name" "$dir/$name.req" "$dir/$name.done"
+  rm -f "$tmp" "$dir/$name" "$dir/$name.req"
   echo "ocd-editor: could not read the edited copy, your file is untouched" >&2
   exit 1
 fi

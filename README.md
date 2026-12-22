@@ -60,7 +60,7 @@ The first run builds the image (a few minutes) and starts the background stack. 
 
 The generated `opencode.container.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied, jdtls enabled, session sharing (public links on opencode.ai) turned off unless you set `share` yourself, and the [Dynamic Context Pruning](https://github.com/Tarquinen/opencode-dynamic-context-pruning) plugin added at a pinned version (drops stale tool output from the context; installed once on first start). Keep a DCP entry with another version to pin your own. Edit it freely afterwards, for example to set `"model": "provider/model"`.
 
-The VS Code bridge works through a per-session folder shared with the container (`~/.local/share/opencode-docker/edit/<pid>`): `ocd-editor` drops a copy of the file plus a request marker there, `ocd` on the host runs `code --wait` on that copy and signals back when the tab is closed. The host side only opens regular files inside that folder, never symlinks.
+The VS Code bridge works through a per-session folder shared with the container (`~/.local/share/opencode-docker/edit/<pid>`): `ocd-editor` drops a copy of the file plus a request marker in `files/`, `ocd` on the host runs `code --wait` on that copy and signals back through `host/`, which is read-only for the container, when the tab is closed. The host side only opens regular files in `files/`, never symlinks or `.code-workspace` files, and creates nothing there.
 
 Container state (sessions, caches, Maven repository) lives in `~/.local/share/opencode-docker/`, separate from your regular OpenCode data.
 
