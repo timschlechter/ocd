@@ -23,10 +23,10 @@ Every change must keep these true:
 | `test/` | yes | bats tests: `ocd.bats` (unit, no Docker), `image.bats` (against the built image), runner `test/run`. |
 | `compose.yml` | yes | Stack `ocd` on networks `ocd-net` and `ocd-internal`: `proxy`, `proxy-inspect` (profile `inspect`), `searxng`, `mcp-searxng`, `dind`. |
 | `proxy/egress.py`, `proxy/entrypoint` | yes | mitmproxy addon (traffic log, TLS passthrough unless `OCD_INSPECT=1`); entrypoint of the OpenCode container. Both are mounted, so a change needs no image rebuild. |
-| `image/Dockerfile`, `image/mvn`, `image/ocd-editor` | yes | Image `ocd-opencode:latest`. |
+| `image/Dockerfile`, `image/mvn` | yes | Image `ocd-opencode:latest`. |
 | `opencode.container.json` | no | Container config, generated on first run. Not named `opencode.json`: OpenCode on the host would read that as project config in this folder. |
 | `searxng/settings.yml` | no | SearXNG config with random secret key, generated on first run. |
-| `~/.local/share/opencode-docker/` | no | Container state (`data`, `cache`, `m2`, `edit`, `inspect`, `skills`) and `empty`, mounted over a missing `.git`. |
+| `~/.local/share/opencode-docker/` | no | Container state (`data`, `cache`, `m2`, `inspect`, `skills`) and `empty`, mounted over a missing `.git`. |
 
 The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.config/opencode-docker/` is the old location; the script copies `opencode.json` and `searxng/settings.yml` from there once if they are missing here. An `opencode.json` in this folder (the former name) is renamed to `opencode.container.json` (`ocd_rename_config`).
 
@@ -43,7 +43,6 @@ The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.confi
 - **Egress proxy**: `ocd_proxy_args` sets the proxy variables, `proxy/entrypoint` writes Java's `net.properties`, and Maven needs its own `MAVEN_OPTS`. `ocd_patch_searxng` appends `outgoing.proxies` to `searxng/settings.yml`; `OCD_SETTINGS_HASH` in `compose.yml` makes compose recreate SearXNG when that file changes. A service the agent must reach directly goes on `ocd-internal` and in the no-proxy lists (`ocd_proxy_args`, `proxy/entrypoint`). `egress.py` is read when the proxy starts: after editing it, run `docker compose -f compose.yml restart proxy`.
 - **Git guard** (`ocd_git_guard`, section 4): prints Docker volume specs for the project and each writable `--mount`. Per repo (`ocd_git_repos`: any folder with `objects` and `refs`, so also nested repos, submodules, bare repos): config, `config.worktree`, hooks (created if missing, own repo only) and an in-project `core.hooksPath` read-only. Git dirs and the folders above them are mounted on themselves, because a folder that only contains mount points can be renamed and replaced. No `.git`: the empty state folder is mounted read-only in its place. A symlink is never a mount source (a planted one would expose a host file) and names with a colon or newline are skipped (they would become another mount). Git commands that write config fail in the container; that is intended.
 - **Git check** (`ocd_git_check`, from the EXIT trap `ocd_cleanup`): compares with `ocd_git_snapshot` from before the session (in a temp folder that is not mounted) and renames new or changed config with keys outside the allowlist in `ocd_git_config_safe`, new hooks, a new `commondir`, and a `.git` file or link that leads into the state folder. Never add a key to the allowlist that can name a command or another config file. The state folder itself is not scanned: OpenCode's snapshot repos there use `include.path`. Known gap: repos created during a session are exposed to git on the host until it ends.
-- **VS Code bridge** (section 4, only when `code` is on the host `PATH`): `EDITOR`/`VISUAL=ocd-editor` in the container. A background loop on the host watches `~/.local/share/opencode-docker/edit/<pid>/files` (mounted at `/oc/edit`), opens `<name>` with `code --wait` when `<name>.req` appears, and writes `<name>.done` and a fresh `.alive` in `edit/<pid>/host` (mounted read-only at `/oc/edit-host`). `ocd-editor` refuses to start, or gives up, when `.alive` is older than ~6 s. Because of this loop `ocd` no longer `exec`s `docker run`; the EXIT trap `ocd_cleanup` stops the loop and removes the folder, and at start `ocd_clean_stale_edit` removes folders left stale by a crash or kill -9. The host side must only ever open regular, non-symlink files in `files/` (no `.code-workspace`) and never create or touch anything there: the container controls its contents, and `touch` follows a planted symlink.
 
 ## Gotchas (learned the hard way)
 
@@ -56,7 +55,6 @@ The script finds its own folder via `BASH_SOURCE`, following symlinks. `~/.confi
 - `mcp-searxng` binds to 127.0.0.1 by default; it needs `MCP_HTTP_HOST=0.0.0.0` and `MCP_HTTP_ALLOWED_HOSTS` to be reachable from the OpenCode container.
 - Local MCP servers from the host config (type `local` or with `command`) must be removed, not disabled: OpenCode 1 used `enabled: false`, OpenCode 2 uses `disabled`, and a half-disabled entry caused a browse warning.
 - macOS tools are BSD: `sed -i ''`, `shasum`, no GNU-only flags. `touch -h` does not create a missing file on macOS (exit 0, nothing happens).
-- A killed background job in the script prints "Terminated" unless it is `disown`ed.
 - With `set -e`, a command whose output goes to `/dev/null` fails silently. Capture output and print it on failure (see the stack start), and check `docker info` first (`ocd_require_docker`).
 - An image build takes minutes. Run long commands (`ocd --rebuild`) in a terminal the user can watch, not hidden in the background.
 
@@ -69,7 +67,7 @@ test/run          # unit tests, ~3 s, no Docker
 test/run --all    # plus integration tests against ocd-opencode:latest (skipped if Docker or the image is missing)
 ```
 
-Unit tests source `ocd` and call the `ocd_*` functions directly: config patching (v1 and v2 shapes, idempotence, websearch deny, autoupdate, share, JSONC left alone), host config and auth copy, project refusal (home, ancestors, dot folders, symlinks), image hash (dotfiles, subfolders), symlink resolution, git guard, git check (planted repos no longer run anything, ordinary clones untouched), terminal title, egress proxy (arguments, SearXNG patch, traffic summary, `--inspect`), stale bridge-folder cleanup, extra mounts, and the editor bridge with a fake `code` (including the symlink refusals). Some run the whole script with a fake `docker` that only logs calls: `--prune` (incl. waiting for a cold `dind`), `--stop`, `--rebuild`, Docker not running, stack start failing, missing project folder. Integration tests check the image contents, the `mvn` wrapper, the proxy entrypoint (Java proxy, CA trust), the git guard and an editor round trip through a real container. New logic in `ocd` goes into an `ocd_*` function with a test; `main` only wires them together.
+Unit tests source `ocd` and call the `ocd_*` functions directly: config patching (v1 and v2 shapes, idempotence, websearch deny, autoupdate, share, JSONC left alone), host config and auth copy, project refusal (home, ancestors, dot folders, symlinks), image hash (dotfiles, subfolders), symlink resolution, git guard, git check (planted repos no longer run anything, ordinary clones untouched), terminal title, egress proxy (arguments, SearXNG patch, traffic summary, `--inspect`), and extra mounts. Some run the whole script with a fake `docker` that only logs calls: `--prune` (incl. waiting for a cold `dind`), `--stop`, `--rebuild`, Docker not running, stack start failing, missing project folder. Integration tests check the image contents, the `mvn` wrapper, the proxy entrypoint (Java proxy, CA trust) and the git guard through a real container. New logic in `ocd` goes into an `ocd_*` function with a test; `main` only wires them together.
 
 Inside an `ocd` session on this repo, `test/run --all` works too: the image has `bats`, `jq`, `shellcheck` and the Docker CLI (talks to `dind` via `DOCKER_HOST`). `test/run` detects that (`/ocd-shared` + `DOCKER_HOST=tcp://dind:*`), puts `TMPDIR` in `/ocd-shared` and builds `ocd-opencode:latest` inside dind when missing or outdated.
 
@@ -89,7 +87,6 @@ A real `ocd` start is interactive and restarts changed stack services; leave it 
 
 - Works: image build (OpenCode v2.6.0, 2026-12-17), SearXNG via MCP (Connected), a real `ocd` start after moving the config into the repo.
 - Docker Desktop file sharing is restricted (no `/Users`); `~/code`, `~/jumbo` and `~/Documents/Projects` are shared. A project elsewhere fails with "mounts denied".
-- VS Code bridge: covered by tests with a fake `code`. Not yet tried from inside OpenCode with real VS Code.
 - Not tested: jdtls in the container (including its own Maven downloads through the proxy), Testcontainers via dind.
 - `dind` bypasses the egress proxy (direct internet for image pulls and the containers in it). Closing that gap is open.
 - To confirm: the browse warning is gone now that local MCP servers are removed.

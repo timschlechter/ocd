@@ -56,9 +56,5 @@ RUN arch="$(uname -m)" \
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker:cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 
-# $EDITOR: opens files in VS Code on the host through the bridge in ocd
-COPY ocd-editor /usr/local/bin/ocd-editor
-RUN chmod +x /usr/local/bin/ocd-editor
-
 WORKDIR /work
 ENTRYPOINT ["opencode"]

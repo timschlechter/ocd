@@ -21,14 +21,13 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   [ "$label" = "$(ocd_image_hash "$ROOT/image")" ] || skip "image is outdated, start ocd once to rebuild"
 }
 
-@test "image has OpenCode 2, Java 25, Maven, jdtls and the editor script" {
-  run in_image 'opencode --version; java -version 2>&1 | head -1; /opt/maven/bin/mvn -v | head -1; command -v jdtls; command -v ocd-editor'
+@test "image has OpenCode 2, Java 25, Maven and jdtls" {
+  run in_image 'opencode --version; java -version 2>&1 | head -1; /opt/maven/bin/mvn -v | head -1; command -v jdtls'
   [ "$status" -eq 0 ]
   [[ "${lines[0]}" =~ ^(opencode\ )?v?2\. ]]
   [[ "${lines[1]}" == *'"25'* ]]
   [[ "${lines[2]}" == "Apache Maven"* ]]
   [[ "$output" == *"/usr/local/bin/jdtls"* ]]
-  [[ "$output" == *"/usr/local/bin/ocd-editor"* ]]
 }
 
 @test "image has rtk with its OpenCode plugin, and rtk rewrites a command" {
@@ -56,31 +55,6 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   run in_image 'mvn -v'
   [ "$status" -eq 0 ]
   [[ "${lines[0]}" == "Apache Maven"* ]]
-}
-
-@test "ocd-editor fails fast without the host bridge" {
-  run docker run --rm --entrypoint ocd-editor "$IMAGE" /tmp/x
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"no connection to VS Code"* ]]
-}
-
-@test "editor bridge round trip: container edits, host code changes it, result comes back" {
-  source "$ROOT/ocd"
-  mkdir -p "$TMP/bin" "$TMP/edit/files" "$TMP/edit/host"
-  printf '#!/bin/sh\necho "edited on host" >> "$2"\n' > "$TMP/bin/code"
-  chmod +x "$TMP/bin/code"
-  cp "$ROOT/image/ocd-editor" "$TMP/bin/"; chmod +x "$TMP/bin/ocd-editor"   # current version, also when the image is outdated
-  PATH="$TMP/bin:$PATH" ocd_bridge_loop "$TMP/edit" </dev/null 3>&- &
-  pid=$!
-  echo "original" > "$TMP/note.txt"
-  run docker run --rm -v "$TMP:/work" -v "$TMP/edit/files:/oc/edit" -v "$TMP/edit/host:/oc/edit-host:ro" \
-    -v "$TMP/bin/ocd-editor:/usr/local/bin/ocd-editor:ro" --entrypoint sh "$IMAGE" -c '
-      ocd-editor /work/note.txt || exit 1
-      touch /oc/edit-host/x 2>/dev/null || echo HOST_SIDE_BLOCKED'
-  rm -rf "$TMP/edit"; wait "$pid"
-  [ "$status" -eq 0 ]
-  [ "$output" = HOST_SIDE_BLOCKED ]
-  [ "$(cat "$TMP/note.txt")" = "$(printf 'original\nedited on host')" ]
 }
 
 guarded() {  # guarded <project> <shell command>: run it in the image behind the git guard

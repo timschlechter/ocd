@@ -10,7 +10,6 @@ Run [OpenCode](https://opencode.ai) (terminal version) in a Docker container tha
 - **Java ready**: JDK 25, Maven (uses the project's `mvnw` when present), and jdtls as language server.
 - **Testcontainers**: containers the agent starts run inside a separate `docker:dind` daemon, not on your host.
 - **Commit, no push**: git name and email come from your host config; pushing is left to you. Git config and hooks are read-only in the container, and repos the agent creates are checked when the session ends, so it cannot plant code that git on your host would run afterwards (see Security notes for the limits).
-- **VS Code as editor**: when `code` is on your host `PATH`, OpenCode's external editor (`/editor`) opens in VS Code on the host; close the tab to send the text back.
 
 ## Requirements
 
@@ -54,13 +53,10 @@ The first run builds the image (a few minutes) and starts the background stack. 
 | `compose.yml` | Background stack on networks `ocd-net` and `ocd-internal` (no internet): `proxy` (mitmproxy), `proxy-inspect` (only with `--inspect`), `searxng`, `mcp-searxng` (MCP over HTTP), `dind`. |
 | `image/Dockerfile` | Image `ocd-opencode:latest`: JDK 25, Maven, jdtls, OpenCode 2, python-pptx, RTK (OpenCode plugin that compacts shell-command output to save tokens; disable per session with `RTK_DISABLED=1`). Rebuilt automatically when any file in `image/` changes. |
 | `image/mvn` | Maven wrapper that prefers the project's `mvnw`. |
-| `image/ocd-editor` | `$EDITOR` inside the container; hands the file to VS Code on the host. |
 | `opencode.container.json` | Container config, generated on first run from your host config (not in git). |
 | `searxng/settings.yml` | SearXNG config with a random secret key, generated on first run (not in git). |
 
 The generated `opencode.container.json` is a copy of your host config with `localhost` replaced by `host.docker.internal` (so Ollama on the host keeps working), local MCP servers removed, SearXNG added, websearch denied, jdtls enabled, session sharing (public links on opencode.ai) turned off unless you set `share` yourself, and the [Dynamic Context Pruning](https://github.com/Tarquinen/opencode-dynamic-context-pruning) plugin added at a pinned version (drops stale tool output from the context; installed once on first start). Keep a DCP entry with another version to pin your own. Edit it freely afterwards, for example to set `"model": "provider/model"`.
-
-The VS Code bridge works through a per-session folder shared with the container (`~/.local/share/opencode-docker/edit/<pid>`): `ocd-editor` drops a copy of the file plus a request marker in `files/`, `ocd` on the host runs `code --wait` on that copy and signals back through `host/`, which is read-only for the container, when the tab is closed. The host side only opens regular files in `files/`, never symlinks or `.code-workspace` files, and creates nothing there.
 
 Container state (sessions, caches, Maven repository) lives in `~/.local/share/opencode-docker/`, separate from your regular OpenCode data.
 

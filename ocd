@@ -563,51 +563,11 @@ ocd_cleanup() {
   set +e
   trap '' INT HUP TERM     # do not skip the check on a second Ctrl-C or a closed terminal
   docker rm -f "$OCD_CONTAINER" >/dev/null 2>&1     # gone already, unless docker run was cut off
-  if [[ -n "$OCD_BRIDGE_PID" ]]; then kill "$OCD_BRIDGE_PID" 2>/dev/null; fi
-  if [[ -n "$OCD_EDIT" ]]; then rm -rf "$OCD_EDIT"; fi
   for i in ${OCD_NO_GIT[@]+"${OCD_NO_GIT[@]}"}; do rmdir "$i/.git" 2>/dev/null; done   # mount point left by Docker
   for i in ${OCD_ROOTS[@]+"${!OCD_ROOTS[@]}"}; do
     ocd_git_check "${OCD_ROOTS[$i]}" "$OCD_STATE" "$OCD_BEFORE/$i"
   done
   rm -rf "$OCD_BEFORE"
-}
-
-# Editor bridge, host side: ocd_bridge_loop <session folder>. The container (ocd-editor)
-# drops a copy plus <name>.req in files/; we run `code --wait` on it and write
-# host/<name>.done once the tab is closed. Keeps host/.alive fresh; stops when the folder is gone.
-# The container controls files/: only open regular files in it, never symlinks, and never
-# create or touch anything there (touch follows a planted symlink). host/ is read-only for it.
-# A .code-workspace would open a whole workspace, with its tasks, instead of a text file.
-ocd_bridge_loop() {
-  local files="$1/files" host="$1/host" req f name
-  while :; do
-    [[ -d "$host" ]] || return 0
-    touch "$host/.alive" 2>/dev/null
-    for req in "$files"/*.req; do
-      [[ -f "$req" && ! -L "$req" ]] || continue
-      f="${req%.req}" name="$(basename "${req%.req}")"
-      rm -f "$req"
-      if [[ ! -f "$f" || -L "$f" || "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" == *.code-workspace ]]; then
-        touch "$host/$name.done"
-        continue
-      fi
-      ( code --wait "$f" >/dev/null 2>&1; touch "$host/$name.done" 2>/dev/null ) &
-    done
-    sleep 0.5
-  done
-}
-
-# Remove editor-bridge folders left behind by a crash or kill -9. A folder is
-# stale when its .alive is missing or older than a minute, so no bridge
-# loop is keeping it fresh; folders of running sessions are kept. Sessions started
-# by an older ocd have .alive in the folder itself instead of in host/.
-# Runs on the host: whole minutes only, BSD find on macOS rejects -mmin -0.1.
-ocd_clean_stale_edit() {
-  local d
-  for d in "$1"/edit/*; do
-    [[ -d "$d" ]] || continue
-    [[ -n "$(find "$d/.alive" "$d/host/.alive" -mmin -1 2>/dev/null)" ]] || rm -rf "$d"
-  done
 }
 
 # ---------- Main ----------
@@ -790,7 +750,7 @@ YAML
   local pname="${PROJECT##*/}"            # basename, without the subprocess
   pname="${pname//[^a-zA-Z0-9_.-]/-}"     # Docker names allow only [a-zA-Z0-9_.-]
   OCD_CONTAINER="opencode-$pname-$$"
-  OCD_STATE="$STATE" OCD_EDIT="" OCD_BRIDGE_PID="" OCD_ROOTS=() OCD_NO_GIT=()
+  OCD_STATE="$STATE" OCD_ROOTS=() OCD_NO_GIT=()
   OCD_BEFORE="$(mktemp -d)"
   trap ocd_cleanup EXIT
   local p EMPTY="$STATE/empty"
@@ -834,21 +794,6 @@ YAML
     fi
   fi
 
-  # Editor bridge: $EDITOR in the container (ocd-editor) opens files in VS Code on the host.
-  # One folder per session: files/ is writable for the container, host/ is not.
-  local EDITOR_ENV=()
-  if command -v code >/dev/null; then
-    ocd_clean_stale_edit "$STATE"
-    OCD_EDIT="$STATE/edit/$$"
-    mkdir -p "$OCD_EDIT/files" "$OCD_EDIT/host"
-    : > "$OCD_EDIT/host/.alive"   # fresh at once, so a concurrent ocd does not clean this folder as stale
-    ocd_bridge_loop "$OCD_EDIT" </dev/null &
-    OCD_BRIDGE_PID=$!
-    disown "$OCD_BRIDGE_PID"   # no "Terminated" message on exit
-    MOUNTS+=(-v "$OCD_EDIT/files:/oc/edit" -v "$OCD_EDIT/host:/oc/edit-host:ro")
-    EDITOR_ENV=(-e EDITOR=ocd-editor -e VISUAL=ocd-editor)
-  fi
-
   # Network: everything goes out through the proxy. --inspect uses the decrypting one,
   # and the container then trusts its CA certificate (never its private key).
   local PROXY=proxy PROXY_ARGS=() a
@@ -871,7 +816,6 @@ YAML
     --network "$NET" \
     "${MOUNTS[@]}" \
     "${GIT_ENV[@]}" \
-    ${EDITOR_ENV[@]+"${EDITOR_ENV[@]}"} \
     "${PROXY_ARGS[@]}" \
     --entrypoint /oc/entrypoint \
     -w /work \

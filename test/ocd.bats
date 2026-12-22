@@ -16,27 +16,17 @@ copy_repo() {
   cp -R "$ROOT/ocd" "$ROOT/compose.yml" "$ROOT/image" "$ROOT/proxy" "$REPO/"
 }
 
-BRIDGE_DIR=""
-BRIDGE_PID=""
-
-teardown() {
-  # A bridge test that fails midway must not leave its loop running.
-  if [[ -n "$BRIDGE_DIR" ]]; then rm -rf "$BRIDGE_DIR"; fi
-  if [[ -n "$BRIDGE_PID" ]]; then wait "$BRIDGE_PID" 2>/dev/null || true; fi
-}
-
 # ---------- static checks ----------
 
 @test "scripts have valid syntax" {
   bash -n "$ROOT/ocd"
-  sh -n "$ROOT/image/ocd-editor"
   sh -n "$ROOT/image/mvn"
   sh -n "$ROOT/proxy/entrypoint"
 }
 
 @test "shellcheck finds nothing" {
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
-  shellcheck "$ROOT/ocd" "$ROOT/image/ocd-editor" "$ROOT/image/mvn" "$ROOT/proxy/entrypoint"
+  shellcheck "$ROOT/ocd" "$ROOT/image/mvn" "$ROOT/proxy/entrypoint"
 }
 
 @test "Dockerfile installs OpenCode 2, not the v1-only installer" {
@@ -46,7 +36,7 @@ teardown() {
 }
 
 @test "sourcing ocd only defines functions, runs nothing" {
-  run bash -c "source '$ROOT/ocd'; declare -F main ocd_patch_config ocd_bridge_loop"
+  run bash -c "source '$ROOT/ocd'; declare -F main ocd_patch_config ocd_git_guard"
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 3 ]
 }
@@ -87,7 +77,7 @@ teardown() {
   cp -R "$ROOT/image" "$TMP/image"
   before="$(ocd_image_hash "$TMP/image")"
   [ "$before" = "$(ocd_image_hash "$ROOT/image")" ]
-  echo "# change" >> "$TMP/image/ocd-editor"
+  echo "# change" >> "$TMP/image/mvn"
   [ "$(ocd_image_hash "$TMP/image")" != "$before" ]
 }
 
@@ -299,83 +289,6 @@ JSON
   cmp "$TMP/first.json" "$TMP/v1.json"
 }
 
-# ---------- editor bridge, host side ----------
-
-# Fake `code`: logs the file it was asked to open and appends a line to it.
-fake_code() {
-  mkdir -p "$TMP/bin"
-  cat > "$TMP/bin/code" <<SH
-#!/bin/sh
-echo "\$2" >> "$TMP/code.log"
-echo "edited" >> "\$2"
-SH
-  chmod +x "$TMP/bin/code"
-  PATH="$TMP/bin:$PATH"
-}
-
-wait_for() {  # wait_for <file>, up to 5 s
-  local i
-  for i in $(seq 50); do [ -e "$1" ] && return 0; sleep 0.1; done
-  return 1
-}
-
-start_bridge() {  # start_bridge: session folder in $d, loop running
-  d="$TMP/edit"; mkdir -p "$d/files" "$d/host"
-  ocd_bridge_loop "$d" </dev/null 3>&- &
-  BRIDGE_PID=$!
-  BRIDGE_DIR="$d"
-}
-
-@test "bridge: opens a requested file and signals done outside the container's folder" {
-  fake_code
-  start_bridge
-  wait_for "$d/host/.alive"
-  echo "hello" > "$d/files/note.md"; : > "$d/files/note.md.req"
-  wait_for "$d/host/note.md.done"
-  [ "$(cat "$d/files/note.md")" = "$(printf 'hello\nedited')" ]
-  [ "$(ls -A "$d/files")" = "note.md" ]
-}
-
-@test "bridge: never opens a symlink or a workspace, still signals done" {
-  fake_code
-  start_bridge
-  echo "secret" > "$TMP/host-file"
-  ln -s "$TMP/host-file" "$d/files/evil"
-  echo '{}' > "$d/files/x.Code-Workspace"
-  : > "$d/files/evil.req"; : > "$d/files/x.Code-Workspace.req"
-  wait_for "$d/host/evil.done"
-  wait_for "$d/host/x.Code-Workspace.done"
-  [ ! -e "$TMP/code.log" ]
-  [ "$(cat "$TMP/host-file")" = "secret" ]
-}
-
-@test "bridge: planted .alive and .done symlinks create or touch nothing elsewhere" {
-  fake_code
-  start_bridge
-  echo "x" > "$TMP/target"; touch -t 200001010000 "$TMP/target" "$TMP/marker"
-  ln -s "$TMP/target" "$d/files/.alive"
-  ln -s "$TMP/created" "$d/files/a.done"; ln -s "$TMP/created" "$d/files/b.done"
-  echo "hi" > "$d/files/a"
-  : > "$d/files/a.req"; : > "$d/files/b.req"      # b does not exist
-  wait_for "$d/host/a.done"
-  wait_for "$d/host/b.done"
-  [ ! -e "$TMP/created" ]
-  [ -z "$(find "$TMP/target" -newer "$TMP/marker")" ]
-}
-
-@test "stale editor-bridge folders are removed, active ones kept" {
-  d="$TMP/state/edit"
-  mkdir -p "$d/old/host" "$d/fresh/host" "$d/oldlayout" "$d/noalive"
-  touch -t 200001010000 "$d/old/host/.alive"   # old -> no live bridge
-  touch "$d/fresh/host/.alive"                 # fresh -> a session is running
-  touch "$d/oldlayout/.alive"                  # a session started by an older ocd
-  ocd_clean_stale_edit "$TMP/state"
-  [ ! -e "$d/old" ]
-  [ -e "$d/fresh" ]
-  [ -e "$d/oldlayout" ]
-  [ ! -e "$d/noalive" ]                        # no .alive at all
-}
-
 # ---------- git guard ----------
 
 new_repo() {  # new_repo <dir>
@@ -545,7 +458,6 @@ SH
   [ ! -e "$TMP/home/app/.git" ]
   git -C "$TMP/home/app/sub" status >/dev/null
   [ ! -e "$TMP/ran" ]
-  [ -z "$(ls -A "$TMP/home/.local/share/opencode-docker/edit" 2>/dev/null)" ]
 }
 
 # ---------- maintenance options (fake docker that only logs) ----------
