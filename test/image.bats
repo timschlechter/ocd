@@ -96,7 +96,9 @@ guarded() {  # guarded <project> <shell command>: run it in the image behind the
   mkdir "$TMP/plain"
   guarded "$TMP/plain" 'git init -q . 2>/dev/null || echo INIT_BLOCKED; mv .git x 2>/dev/null || echo PINNED'
   [ "$output" = "$(printf 'INIT_BLOCKED\nPINNED')" ]
-  rmdir "$TMP/plain/.git"      # only the empty mount point is left
+  [ -z "$(ls -A "$TMP/plain/.git")" ]      # only the empty mount point is left
+  ocd_remove_mountpoint "$TMP/plain"
+  [ ! -e "$TMP/plain/.git" ]
 }
 
 @test "proxy entrypoint: Java gets the proxy, and the inspection CA is trusted" {

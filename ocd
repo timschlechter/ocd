@@ -557,13 +557,25 @@ ocd_git_check() {
   rm -f "$list"
 }
 
+# Remove the empty .git that Docker left in folder $1 as a mount point. Docker Desktop
+# forbids deleting a mount point and lifts that shortly after the container is gone: retry.
+ocd_remove_mountpoint() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if rmdir "$1/.git" 2>/dev/null; then return 0; fi
+    if [[ ! -d "$1/.git" || -n "$(ls -A "$1/.git")" ]]; then return 0; fi     # gone, or a real one
+    sleep 0.3
+  done
+  printf 'Note: the empty folder %q could not be removed.\n' "$1/.git" >&2
+}
+
 # EXIT trap of a session; works on the OCD_* globals set by main.
 ocd_cleanup() {
   local i
   set +e
   trap '' INT HUP TERM     # do not skip the check on a second Ctrl-C or a closed terminal
   docker rm -f "$OCD_CONTAINER" >/dev/null 2>&1     # gone already, unless docker run was cut off
-  for i in ${OCD_NO_GIT[@]+"${OCD_NO_GIT[@]}"}; do rmdir "$i/.git" 2>/dev/null; done   # mount point left by Docker
+  for i in ${OCD_NO_GIT[@]+"${OCD_NO_GIT[@]}"}; do ocd_remove_mountpoint "$i"; done
   for i in ${OCD_ROOTS[@]+"${!OCD_ROOTS[@]}"}; do
     ocd_git_check "${OCD_ROOTS[$i]}" "$OCD_STATE" "$OCD_BEFORE/$i"
   done
