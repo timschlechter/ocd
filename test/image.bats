@@ -78,27 +78,46 @@ in_image() {  # in_image <shell command>, with $TMP mounted at /work
   [ "$(cat "$TMP/note.txt")" = "$(printf 'original\nedited on host')" ]
 }
 
-@test "git guard: agent can commit but not change .git/config or hooks" {
-  source "$ROOT/ocd"
-  p="$TMP/proj"
-  git init -q "$p"
-  echo hi > "$p/a.txt"
-  mounts=(-v "$p:/work")
-  while IFS= read -r m; do mounts+=(-v "$m:/work/${m#"$p"/}:ro"); done < <(ocd_git_guard "$p")
-  run docker run --rm "${mounts[@]}" -w /work \
-    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
+guarded() {  # guarded <project> <shell command>: run it in the image behind the git guard
+  local m mounts=(-v "$1:/work")
+  mkdir -p "$TMP/empty"
+  while IFS= read -r m; do mounts+=(-v "$m"); done < <(ocd_git_guard "$1" /work "$TMP/empty")
+  run docker run --rm --network none "${mounts[@]}" -w /work \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
     -e GIT_AUTHOR_NAME=t -e GIT_AUTHOR_EMAIL=t@example.test \
     -e GIT_COMMITTER_NAME=t -e GIT_COMMITTER_EMAIL=t@example.test \
-    --entrypoint sh "$IMAGE" -c '
+    --entrypoint sh "$IMAGE" -c "$2"
+}
+
+@test "git guard: agent can commit but not change or replace .git/config or hooks" {
+  source "$ROOT/ocd"
+  p="$TMP/proj"
+  git init -q "$p"; git init -q "$p/libs/nested"
+  mkdir -p "$p/tools/hooks"; git -C "$p" config core.hooksPath tools/hooks
+  echo hi > "$p/a.txt"; echo hi > "$p/libs/nested/b.txt"
+  guarded "$p" '
       git add a.txt && git commit -qm first && echo COMMIT_OK
+      (cd libs/nested && git add b.txt && git commit -qm first) && echo NESTED_COMMIT_OK
       git config core.fsmonitor "touch /tmp/pwned" 2>/dev/null || echo CONFIG_BLOCKED
-      echo "#!/bin/sh" > .git/hooks/pre-commit 2>/dev/null || echo HOOK_BLOCKED'
-  [[ "$output" == *COMMIT_OK* ]]
+      echo "#!/bin/sh" 2>/dev/null > .git/hooks/pre-commit || echo HOOK_BLOCKED
+      for d in .git libs libs/nested libs/nested/.git tools tools/hooks; do
+        mv $d $d.old 2>/dev/null || echo "PINNED $d"
+      done'
+  [[ "$output" == COMMIT_OK*NESTED_COMMIT_OK* ]]
   [[ "$output" == *CONFIG_BLOCKED* ]]
   [[ "$output" == *HOOK_BLOCKED* ]]
+  [ "$(grep -c '^PINNED' <<< "$output")" -eq 6 ]
   [ -z "$(git -C "$p" config --get core.fsmonitor || true)" ]
   [ ! -e "$p/.git/hooks/pre-commit" ]
   [ "$(git -C "$p" log --oneline | wc -l | tr -d ' ')" = "1" ]
+}
+
+@test "git guard: no repo can be created in a project without one" {
+  source "$ROOT/ocd"
+  mkdir "$TMP/plain"
+  guarded "$TMP/plain" 'git init -q . 2>/dev/null || echo INIT_BLOCKED; mv .git x 2>/dev/null || echo PINNED'
+  [ "$output" = "$(printf 'INIT_BLOCKED\nPINNED')" ]
+  rmdir "$TMP/plain/.git"      # only the empty mount point is left
 }
 
 @test "proxy entrypoint: Java gets the proxy, and the inspection CA is trusted" {

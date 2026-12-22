@@ -9,7 +9,7 @@ Run [OpenCode](https://opencode.ai) (terminal version) in a Docker container tha
 - **Visible traffic**: the container has no direct internet access; everything goes out through a local proxy that logs which hosts are contacted (`ocd --traffic`). `ocd --inspect` also shows what is in the requests.
 - **Java ready**: JDK 25, Maven (uses the project's `mvnw` when present), and jdtls as language server.
 - **Testcontainers**: containers the agent starts run inside a separate `docker:dind` daemon, not on your host.
-- **Commit, no push**: git name and email come from your host config; pushing is left to you. `.git/config` and the git hooks are read-only in the container, so the agent cannot plant code that git on your host would run.
+- **Commit, no push**: git name and email come from your host config; pushing is left to you. Git config and hooks are read-only in the container, and repos the agent creates are checked when the session ends, so it cannot plant code that git on your host would run afterwards (see Security notes for the limits).
 - **VS Code as editor**: when `code` is on your host `PATH`, OpenCode's external editor (`/editor`) opens in VS Code on the host; close the tab to send the text back.
 
 ## Requirements
@@ -72,7 +72,7 @@ Container state (sessions, caches, Maven repository) lives in `~/.local/share/op
 ocd --mount ~/code/lib --mount ~/code/api:rw ~/code/app
 ```
 
-Each folder appears in the container as `/mounts/<name>` (here `/mounts/lib` and `/mounts/api`; a second folder with the same name becomes `<name>-2`). It is read-only unless you add `:rw`. The home folder, its ancestors and its dot folders are refused, as for the project folder. In a writable folder that is a git repo, `.git/config` and the hooks stay read-only. `:rw` is refused for a folder that overlaps the project or lies inside a `.git` folder.
+Each folder appears in the container as `/mounts/<name>` (here `/mounts/lib` and `/mounts/api`; a second folder with the same name becomes `<name>-2`). It is read-only unless you add `:rw`. The home folder, its ancestors and its dot folders are refused, as for the project folder. A writable folder gets the same git protection as the project (see Security notes). `:rw` is refused for a folder that overlaps the project or lies inside a `.git` folder.
 
 The folders are mounted for that session only. Docker Desktop must be allowed to share them (see Security notes).
 
@@ -93,7 +93,11 @@ The OpenCode container is only on `ocd-internal`, a Docker network without a rou
 
 - The host Docker socket is never mounted; otherwise the agent could start a container with your whole home folder.
 - Your `auth.json` (provider logins) is copied once into the container state and never mounted: the container cannot write or destroy it.
-- Git on the host runs code from `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases, filters) and from hooks. Those are mounted read-only: `.git/config`, `.git/hooks` and a `core.hooksPath` inside the project (e.g. husky). Commits work; git commands that write config (`git remote add`, `git config`) fail in the container, run them on the host.
+- Git on the host runs code from `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases, filters) and from hooks. `ocd` guards against that in two steps:
+  - *During the session*, config, hooks and a `core.hooksPath` inside the project (e.g. husky) are mounted read-only, for the project's repo and for nested repos and submodules that exist at the start. Their folders cannot be renamed or removed either. Commits work; git commands that write config (`git remote add`, `git config`) fail in the container, run them on the host. A project without a `.git` cannot get one from the container: run `git init` on the host first.
+  - *When the session ends*, `ocd` looks at repos the agent created or changed. Config with settings that can run a command, and new hooks, are renamed to `*.ocd-blocked` and reported; ordinary clones are left alone. If you trust one, rename it back.
+
+  Limits: a repo the agent creates is only checked at the end, so do not use git (or an IDE that does) in such a new folder while the session runs. The check is skipped when `ocd` is killed with `kill -9` or the machine goes down. A file in the project that your own git config refers to (`include.path`, a filter script) stays writable.
 - Other files your host tools execute are still writable: `mvnw` and `.mvn/`, `.envrc`, `.vscode/tasks.json`, `.idea/` run configurations, `package.json` scripts. Review agent changes to those before running them on the host.
 - `dind` runs privileged, so it is not a hard boundary: an escape reaches the Docker Desktop VM, which sees the shared folders. Limit what the VM sees in Docker Desktop under **Settings → Resources → File sharing**: remove `/Users` and add only
   - the folder with your projects (and this repo, which holds `opencode.container.json` and `searxng/`), e.g. `~/code`

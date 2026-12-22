@@ -370,7 +370,7 @@ wait_for() {  # wait_for <file>, up to 5 s
   [ ! -e "$d/noalive" ]                   # no .alive at all
 }
 
-# ---------- .git guard ----------
+# ---------- git guard ----------
 
 new_repo() {  # new_repo <dir>
   git init -q "$1"
@@ -378,45 +378,168 @@ new_repo() {  # new_repo <dir>
   git -C "$1" config user.email test@example.test
 }
 
-@test "git guard: nothing for a folder without .git" {
-  run ocd_git_guard "$TMP"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+has_line() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
+
+@test "git guard: without .git an empty folder takes its place, also over a leftover one" {
+  mkdir "$TMP/p"
+  run ocd_git_guard "$TMP/p" /work /empty
+  [ "$output" = "/empty:/work/.git:ro" ]
+  mkdir "$TMP/p/.git"
+  run ocd_git_guard "$TMP/p" /work /empty
+  [ "$output" = "/empty:/work/.git:ro" ]
 }
 
-@test "git guard: config and hooks, hooks created when missing" {
+@test "git guard: .git pinned, config and hooks read-only, hooks created when missing" {
   new_repo "$TMP/p"
   rm -rf "$TMP/p/.git/hooks"
-  run ocd_git_guard "$TMP/p"
+  run ocd_git_guard "$TMP/p" /work /empty
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "$TMP/p/.git/config" ]
-  [ "${lines[1]}" = "$TMP/p/.git/hooks" ]
-  [ "${#lines[@]}" -eq 2 ]
+  has_line "$TMP/p/.git:/work/.git:rw"
+  has_line "$TMP/p/.git/config:/work/.git/config:ro"
+  has_line "$TMP/p/.git/hooks:/work/.git/hooks:ro"
+  [ "${#lines[@]}" -eq 3 ]
   [ -d "$TMP/p/.git/hooks" ]
 }
 
-@test "git guard: a hooksPath inside the project is protected too" {
-  new_repo "$TMP/p"
-  mkdir -p "$TMP/p/.husky/_"
-  git -C "$TMP/p" config core.hooksPath .husky/_
-  run ocd_git_guard "$TMP/p"
-  [ "${lines[2]}" = "$TMP/p/.husky/_" ]
+@test "git guard: nested repos and submodules too, folders above them pinned once" {
+  new_repo "$TMP/p"; new_repo "$TMP/p/a/one"; new_repo "$TMP/p/a/two"
+  mkdir -p "$TMP/p/.git/modules"; cp -R "$TMP/p/a/one/.git" "$TMP/p/.git/modules/sub"
+  run ocd_git_guard "$TMP/p" /mounts/p /empty
+  for g in a/one/.git a/two/.git .git/modules/sub; do
+    has_line "$TMP/p/$g/config:/mounts/p/$g/config:ro"
+    has_line "$TMP/p/$g/hooks:/mounts/p/$g/hooks:ro"
+    has_line "$TMP/p/$g:/mounts/p/$g:rw"
+  done
+  has_line "$TMP/p/a/one:/mounts/p/a/one:rw"
+  has_line "$TMP/p/a:/mounts/p/a:rw"
+  [ -z "$(printf '%s\n' "${lines[@]}" | sort | uniq -d)" ]
 }
 
-@test "git guard: a hooksPath outside the project is ignored" {
+@test "git guard: a hooksPath inside the project is read-only and its parent pinned" {
+  new_repo "$TMP/p"
+  mkdir -p "$TMP/p/tools/hooks" "$TMP/p/.husky/_"
+  git -C "$TMP/p" config core.hooksPath tools/hooks
+  run ocd_git_guard "$TMP/p" /work /empty
+  has_line "$TMP/p/tools/hooks:/work/tools/hooks:ro"
+  has_line "$TMP/p/tools:/work/tools:rw"
+  git -C "$TMP/p" config core.hooksPath .husky/_     # husky runs .husky/<hook> from there
+  run ocd_git_guard "$TMP/p" /work /empty
+  has_line "$TMP/p/.husky:/work/.husky:ro"
+}
+
+@test "git guard: a hooksPath outside the project is ignored, also through a symlink" {
   new_repo "$TMP/p"
   mkdir -p "$TMP/elsewhere"
-  git -C "$TMP/p" config core.hooksPath "$TMP/elsewhere"
-  run ocd_git_guard "$TMP/p"
-  [ "${#lines[@]}" -eq 2 ]
+  ln -s "$TMP/elsewhere" "$TMP/p/link"
+  for hp in "$TMP/elsewhere" link; do
+    git -C "$TMP/p" config core.hooksPath "$hp"
+    run ocd_git_guard "$TMP/p" /work /empty
+    [ "${#lines[@]}" -eq 3 ]
+    [[ "$output" != *elsewhere* && "$output" != *link* ]]
+  done
 }
 
-@test "git guard: a worktree (.git file) is skipped" {
-  new_repo "$TMP/p"
-  echo "gitdir: /somewhere" > "$TMP/w.git"
-  mkdir "$TMP/w"; mv "$TMP/w.git" "$TMP/w/.git"
-  run ocd_git_guard "$TMP/w"
+@test "git guard: symlinks and names that would become another mount are never mounted" {
+  mkdir "$TMP/secret"; echo key > "$TMP/secret/id"
+  new_repo "$TMP/p"; new_repo "$TMP/p/n"
+  rm -rf "$TMP/p/n/.git/config" "$TMP/p/n/.git/hooks"
+  ln -s "$TMP/secret/id" "$TMP/p/n/.git/config"
+  ln -s "$TMP/secret" "$TMP/p/n/.git/hooks"
+  mkdir -p "$TMP/p/x"$'\n'"/etc:/oc/etc"; new_repo "$TMP/p/x"$'\n'"/etc:/oc/etc/r"
+  run ocd_git_guard "$TMP/p" /work /empty
+  [[ "$output" != *"/n/.git/config"* && "$output" != *"/n/.git/hooks"* ]]
+  [[ "$output" != *"/oc/etc"* ]]
+  has_line "$TMP/p/n/.git:/work/n/.git:rw"
+  mkdir "$TMP/l"; ln -s "$TMP/secret" "$TMP/l/.git"
+  run ocd_git_guard "$TMP/l" /work /empty
   [ -z "$output" ]
+}
+
+@test "git guard: the .git file of a worktree is read-only" {
+  mkdir "$TMP/w"; echo "gitdir: /somewhere" > "$TMP/w/.git"
+  run ocd_git_guard "$TMP/w" /work /empty
+  [ "$output" = "$TMP/w/.git:/work/.git:ro" ]
+}
+
+# ---------- check after a session ----------
+
+check() {  # check: compare $TMP/p with the snapshot in $TMP/before
+  run ocd_git_check "$TMP/p" "$TMP/state" "$TMP/before"
+}
+
+@test "git check: what was there before and ordinary new repos are left alone" {
+  new_repo "$TMP/p"; new_repo "$TMP/p/mine"
+  git -C "$TMP/p/mine" config alias.x '!true'
+  echo "#!/bin/sh" > "$TMP/p/mine/.git/hooks/pre-commit"
+  git -C "$TMP/p" commit -q --allow-empty -m x
+  ocd_git_snapshot "$TMP/p" > "$TMP/before"
+  mv "$TMP/p/mine" "$TMP/p/moved"
+  git clone -q "$TMP/p" "$TMP/p/clone"
+  git -C "$TMP/p/clone" checkout -q -b topic --track origin/HEAD
+  new_repo "$TMP/p/new"
+  git -C "$TMP/p" worktree add -q "$TMP/p/tree"
+  check
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -z "$(find "$TMP/p" -name '*.ocd-blocked*')" ]
+}
+
+@test "git check: planted config, hooks and commondir no longer run anything" {
+  new_repo "$TMP/p"
+  mkdir "$TMP/state"
+  ocd_git_snapshot "$TMP/p" > "$TMP/before"
+  new_repo "$TMP/p/fs"; git -C "$TMP/p/fs" config core.fsmonitor "touch $TMP/ran-fs; false"
+  new_repo "$TMP/p/hook"; printf '#!/bin/sh\ntouch "%s/ran-hook"\n' "$TMP" > "$TMP/p/hook/.git/hooks/pre-commit"
+  chmod +x "$TMP/p/hook/.git/hooks/pre-commit"
+  mkdir "$TMP/hosthooks"; cp "$TMP/p/hook/.git/hooks/pre-commit" "$TMP/hosthooks/"
+  new_repo "$TMP/p/hooklink"; rm -rf "$TMP/p/hooklink/.git/hooks"; ln -s "$TMP/hosthooks" "$TMP/p/hooklink/.git/hooks"
+  git init -q --bare "$TMP/p/bare"; git -C "$TMP/p/bare" config alias.st "!touch $TMP/ran-alias"
+  cp -R "$TMP/p/fs/.git" "$TMP/p/common"; echo ../common > "$TMP/p/.git/commondir"
+  cp -R "$TMP/p/fs/.git" "$TMP/state/evil"
+  mkdir "$TMP/p/file" "$TMP/p/link"
+  echo "gitdir: $TMP/state/evil" > "$TMP/p/file/.git"; ln -s "$TMP/state/evil" "$TMP/p/link/.git"
+  check
+  [ "$status" -eq 0 ]
+  for d in . fs file link common; do git -C "$TMP/p/$d" status >/dev/null 2>&1 || true; done
+  for d in hook hooklink; do git -C "$TMP/p/$d" commit -q --allow-empty -m x; done
+  git -C "$TMP/p/bare" st 2>/dev/null || true
+  [ -z "$(ls "$TMP" | grep '^ran-')" ]
+  [ -e "$TMP/hosthooks/pre-commit" ]             # the link was renamed, not the host file
+  [ -e "$TMP/p/fs/.git/config.ocd-blocked" ]     # renamed, not deleted
+}
+
+@test "git check: names from the agent are printed quoted, earlier blocked files kept" {
+  mkdir "$TMP/p"; : > "$TMP/before"
+  d="$TMP/p/"$'\033]0;x\007'
+  new_repo "$d"; git -C "$d" config core.pager evil
+  echo old > "$d/.git/config.ocd-blocked"
+  check
+  [[ "$output" == *Blocked* && "$output" != *$'\033'* ]]
+  [ "$(cat "$d/.git/config.ocd-blocked")" = old ]
+  [ -e "$d/.git/config.ocd-blocked-2" ]
+}
+
+@test "git check: a repo planted during a session is blocked when ocd exits" {
+  fake_docker
+  mkdir -p "$TMP/home/app"
+  cat > "$TMP/bin/docker" <<SH
+#!/bin/sh
+echo "\$*" >> "$TMP/docker.log"
+[ "\$1" = run ] || exit 0
+mkdir "$TMP/home/app/.git"                         # mount point, as Docker leaves it
+git init -q "$TMP/home/app/sub"
+git -C "$TMP/home/app/sub" config core.fsmonitor "touch $TMP/ran; false"
+exit 7
+SH
+  HOME="$TMP/home" PATH="$TMP/bin:$PATH" run "$REPO/ocd" "$TMP/home/app"
+  [ "$status" -eq 7 ]
+  [[ "$output" == *"Run git init there"* && "$output" == *Blocked* ]]
+  grep -q "/opencode-docker/empty:/work/.git:ro " "$TMP/docker.log"
+  grep -q "^rm -f opencode-app-" "$TMP/docker.log"
+  [ ! -e "$TMP/home/app/.git" ]
+  git -C "$TMP/home/app/sub" status >/dev/null
+  [ ! -e "$TMP/ran" ]
+  [ -z "$(ls -A "$TMP/home/.local/share/opencode-docker/edit" 2>/dev/null)" ]
 }
 
 # ---------- maintenance options (fake docker that only logs) ----------

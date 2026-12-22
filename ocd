@@ -355,26 +355,221 @@ ocd_traffic_summary() {
   awk -F'\t' 'NF == 3 { n[$2 "\t" $3]++ } END { for (k in n) print n[k] "\t" k }' | sort -t"$(printf '\t')" -k2,2 -k1,1nr
 }
 
-# Paths in a project's .git that git on the host executes or obeys: .git/config
-# (core.fsmonitor, core.hooksPath, aliases, filters...), .git/hooks, and a hooksPath
-# inside the project (e.g. husky). Mounted read-only, the agent can still commit but
-# cannot plant code that runs on the host the next time you use git there.
-# Prints one host path per line; creates .git/hooks if missing so it can be mounted.
-ocd_git_guard() {
-  local project="$1" hp
-  [[ -d "$project/.git" ]] || return 0
-  [[ -f "$project/.git/config" ]] && echo "$project/.git/config"
-  mkdir -p "$project/.git/hooks"
-  echo "$project/.git/hooks"
-  hp="$(git -C "$project" config --local core.hooksPath 2>/dev/null || true)"
-  if [[ -n "$hp" ]]; then
-    [[ "$hp" == /* ]] || hp="$project/$hp"
-    if [[ -d "$hp" ]]; then
-      hp="$(cd "$hp" && pwd)"
-      [[ "$hp" == "$project"/* && "$hp" != "$project/.git/hooks" ]] && echo "$hp"
+# Git directories under $1, NUL-separated: .git folders, submodules (.git/modules/*), bare
+# repos. Git takes a folder as one when it has objects and refs. Any letter case (macOS).
+ocd_git_repos() {
+  local o
+  while IFS= read -r -d '' o; do
+    if [[ -e "${o%/*}/refs" ]]; then printf '%s\0' "${o%/*}"; fi
+  done < <(find -H "$1" -iname objects -print0 2>/dev/null)
+}
+
+# Path of folder $1 below folder $2, with a leading slash; empty when they are the same.
+# Fails when $1 is not inside $2. Compares folders like ocd_within.
+ocd_rel() {
+  local p="$1" rel=""
+  until [[ "$p" -ef "$2" ]]; do
+    [[ "$p" == /?* ]] || return 1
+    rel="/${p##*/}$rel"
+    p="${p%/*}"
+  done
+  printf '%s' "$rel"
+}
+
+# The folder core.hooksPath of git directory $1 points to, when it lies inside $2: printed
+# as a path below $2 with symlinks resolved, so a link to a host folder never counts.
+# husky's hooksPath is .husky/_, whose scripts run the ones in .husky: then .husky.
+ocd_git_hooks_path() {
+  local g="$1" root="$2" hp base rel
+  [[ -f "$g/config" ]] || return 0
+  hp="$(cd / && git config -f "$g/config" --includes --type=path core.hooksPath 2>/dev/null)" || return 0
+  [[ -n "$hp" ]] || return 0
+  if [[ "$hp" != /* ]]; then
+    base="$(cd / && git config -f "$g/config" core.worktree 2>/dev/null)" || base=""
+    if [[ -z "$base" ]]; then
+      base="$g"
+      if [[ "${g##*/}" == .git ]]; then base="${g%/*}"; fi
+    elif [[ "$base" != /* ]]; then
+      base="$g/$base"
     fi
+    hp="$base/$hp"
   fi
-  return 0
+  hp="$(cd "$hp" 2>/dev/null && pwd -P)" || return 0
+  rel="$(ocd_rel "$hp" "$root")" || return 0
+  if [[ "$rel" == /*/_ ]]; then rel="${rel%/_}"; fi
+  if [[ -n "$rel" ]]; then printf '%s' "$root$rel"; fi
+}
+
+# Docker volume specs, one per line, that keep the agent from planting code git on the host
+# would run: ocd_git_guard <host folder> <container folder> <empty folder>
+#  - config (core.fsmonitor, aliases, filters...), hooks and an in-project core.hooksPath
+#    of every repo in the folder are read-only; the agent can still commit;
+#  - the git directory and the folders above it are mount points of their own (same
+#    folder, writable). Otherwise the agent could rename them and put new ones in place;
+#  - without a .git, the empty folder takes its place, so the agent cannot create one.
+# Never mounts a symlink: an earlier session may have pointed it at a host file. Skips
+# names with a colon or newline, which would turn into another mount.
+# Creates .git/hooks in the folder's own repo if missing so it can be mounted.
+ocd_git_guard() {
+  local root="$1" dst="$2" empty="$3" g f p hp ro=() pin=() seen=$'\n' bad=$'*[:\n]*'
+  if [[ -L "$root/.git" ]]; then
+    :   # where it points is not mounted, or found below; ocd_git_check looks afterwards
+  elif [[ -f "$root/.git" ]]; then
+    ro+=("$root/.git")
+  elif [[ ! -e "$root/.git" || -z "$(ls -A "$root/.git")" ]]; then
+    printf '%s\n' "$empty:$dst/.git:ro"
+  fi
+  while IFS= read -r -d '' g; do
+    # shellcheck disable=SC2053  # $bad is a pattern
+    if [[ "${g#"$root"}" == $bad ]]; then continue; fi
+    if [[ "$g" == "$root/.git" && ! -L "$g/hooks" ]]; then mkdir -p "$g/hooks"; fi
+    for f in config config.worktree; do
+      if [[ -f "$g/$f" && ! -L "$g/$f" ]]; then ro+=("$g/$f"); fi
+    done
+    if [[ -d "$g/hooks" && ! -L "$g/hooks" ]]; then ro+=("$g/hooks"); fi
+    if [[ "$g" != "$root" ]]; then pin+=("$g"); fi
+    hp="$(ocd_git_hooks_path "$g" "$root")"
+    # shellcheck disable=SC2053
+    if [[ -n "$hp" && "${hp#"$root"}" != $bad ]]; then
+      ro+=("$hp")
+      if [[ "${hp%/*}" != "$root" ]]; then pin+=("${hp%/*}"); fi
+    fi
+  done < <(ocd_git_repos "$root")
+  # Docker refuses two mounts on one path: read-only goes first and wins
+  for p in ${ro[@]+"${ro[@]}"}; do
+    if [[ "$seen" == *$'\n'"$p"$'\n'* ]]; then continue; fi
+    seen+="$p"$'\n'
+    printf '%s\n' "$p:$dst${p#"$root"}:ro"
+  done
+  for p in ${pin[@]+"${pin[@]}"}; do
+    while [[ "$p" == "$root"/* && "$seen" != *$'\n'"$p"$'\n'* ]]; do
+      seen+="$p"$'\n'
+      printf '%s\n' "$p:$dst${p#"$root"}:rw"
+      p="${p%/*}"
+    done
+  done
+}
+
+# Everything under $1 that can make git on the host run code, as <kind>:<path>, NUL-separated.
+ocd_git_files() {
+  local g f hp
+  while IFS= read -r -d '' g; do
+    if [[ -f "$g/config" ]]; then printf 'config:%s\0' "$g/config"; fi
+    if [[ -e "$g/commondir" ]]; then printf 'commondir:%s\0' "$g/commondir"; fi
+    hp="$(ocd_git_hooks_path "$g" "$1")"
+    if [[ "$hp" -ef "$g/hooks" ]]; then hp=""; fi
+    for f in "$g/hooks"/* ${hp:+"$hp"/* "$hp"/_/*}; do
+      if [[ -f "$f" && "$f" != *.sample ]]; then printf 'hook:%s\0' "$f"; fi
+    done
+  done < <(ocd_git_repos "$1")
+  # Linked worktrees have their own config.worktree but no objects
+  while IFS= read -r -d '' f; do
+    if [[ -f "$f" && -e "${f%/*}/HEAD" ]]; then printf 'config:%s\0' "$f"; fi
+  done < <(find -H "$1" -iname config.worktree -print0 2>/dev/null)
+  while IFS= read -r -d '' f; do printf 'link:%s\0' "$f"; done \
+    < <(find -H "$1" -iname .git \( -type f -o -type l \) -print0 2>/dev/null)
+}
+
+# One line that identifies an entry of ocd_git_files. Contents only for config and hooks, so
+# a repo that was moved is still recognized; the others depend on where they are.
+ocd_git_print() {
+  local kind="${1%%:*}" path="${1#*:}" sum=link
+  if [[ -f "$path" ]]; then sum="$(shasum < "$path")"; fi
+  case "$kind" in
+    config|hook) printf '%s %s\n' "$kind" "${sum%% *}" ;;
+    *) printf '%s %s %q\n' "$kind" "${sum%% *}" "$path" ;;
+  esac
+}
+
+# State of a folder before a session, for ocd_git_check.
+ocd_git_snapshot() {
+  local e
+  while IFS= read -r -d '' e; do ocd_git_print "$e"; done < <(ocd_git_files "$1")
+}
+
+# True when git config file $1 only has settings that git init, clone and submodules write.
+# Anything else may run a command (core.fsmonitor, alias.*, filter.*, include.path...).
+ocd_git_config_safe() {
+  local kv key val tmp rc=0
+  tmp="$(mktemp)" || return 1
+  if ! (cd / && git config -f "$1" --no-includes --null --list) > "$tmp" 2>/dev/null </dev/null; then rc=1; fi
+  while [[ $rc -eq 0 ]] && IFS= read -r -d '' kv; do
+    key="${kv%%$'\n'*}" val="${kv#*$'\n'}"
+    case "$key" in
+      core.repositoryformatversion|core.filemode|core.bare|core.logallrefupdates) ;;
+      core.ignorecase|core.precomposeunicode|core.symlinks|core.worktree) ;;
+      core.autocrlf|core.eol|core.longpaths|core.untrackedcache|core.sparsecheckout*) ;;
+      core.fsmonitor) if [[ "$val" != true && "$val" != false ]]; then rc=1; fi ;;
+      extensions.*|index.*|feature.*|user.name|user.email) ;;
+      remote.*.url|remote.*.pushurl|remote.*.fetch|remote.*.tagopt|remote.*.prune) ;;
+      remote.*.promisor|remote.*.partialclonefilter|remote.pushdefault) ;;
+      branch.*.remote|branch.*.pushremote|branch.*.merge|branch.*.rebase) ;;
+      submodule.active|submodule.*.url|submodule.*.active|submodule.*.branch) ;;
+      pull.rebase|gc.auto|lfs.repositoryformatversion) ;;
+      *) rc=1 ;;
+    esac
+  done < "$tmp"
+  rm -f "$tmp"
+  return "$rc"
+}
+
+# Rename a file so git no longer uses it. Names come from the agent: print them quoted.
+ocd_quarantine() {
+  local new="$1.ocd-blocked" n=2
+  while [[ -e "$new" || -L "$new" ]]; do new="$1.ocd-blocked-$n"; n=$((n + 1)); done
+  if mv "$1" "$new"; then
+    printf 'Blocked: git on this machine could run code through %q\n         (new or changed in this session). Renamed to %q\n' "$1" "${new##*/}" >&2
+  else
+    printf 'WARNING: could not rename %q. Do not use git there before checking it.\n' "$1" >&2
+  fi
+}
+
+# After a session: ocd_git_check <folder> <ocd state folder> <file with ocd_git_snapshot>
+# The guard cannot stop the agent from creating repos of its own, so everything git would
+# act on that was not there before is looked at, and renamed when it could run code.
+ocd_git_check() {
+  local root="$1" state="$2" before="$3" list e kind path t
+  command -v git >/dev/null || return 0
+  list="$(mktemp)" || return 1
+  ocd_git_files "$root" > "$list"      # complete before anything is renamed
+  while IFS= read -r -d '' e <&3; do
+    kind="${e%%:*}" path="${e#*:}"
+    if [[ ! -e "$path" && ! -L "$path" ]]; then continue; fi     # its folder was renamed already
+    if grep -qxF -- "$(ocd_git_print "$e")" "$before"; then continue; fi
+    case "$kind" in
+      config) ocd_git_config_safe "$path" || ocd_quarantine "$path" ;;
+      commondir) ocd_quarantine "$path" ;;
+      hook)
+        # Behind a symlinked folder the file may be a host file: rename the link instead
+        if [[ -L "${path%/*}" ]]; then ocd_quarantine "${path%/*}"; else ocd_quarantine "$path"; fi ;;
+      link)
+        # A .git that leads into the state folder, which is writable for the agent too.
+        # Elsewhere in the project: that repo is in the list itself.
+        if [[ -L "$path" ]]; then
+          t="$path"
+        else
+          t="$(head -c 4096 "$path" | sed -n '1s/^gitdir: *//p')"
+          [[ "$t" == /* ]] || t="${path%/*}/$t"
+        fi
+        if t="$(cd "$t" 2>/dev/null && pwd -P)" && ocd_within "$t" "$state"; then ocd_quarantine "$path"; fi ;;
+    esac
+  done 3< "$list"
+  rm -f "$list"
+}
+
+# EXIT trap of a session; works on the OCD_* globals set by main.
+ocd_cleanup() {
+  local i
+  set +e
+  trap '' INT HUP TERM     # do not skip the check on a second Ctrl-C or a closed terminal
+  docker rm -f "$OCD_CONTAINER" >/dev/null 2>&1     # gone already, unless docker run was cut off
+  if [[ -n "$OCD_BRIDGE_PID" ]]; then kill "$OCD_BRIDGE_PID" 2>/dev/null; fi
+  if [[ -n "$OCD_EDIT" ]]; then rm -rf "$OCD_EDIT"; fi
+  for i in ${OCD_NO_GIT[@]+"${OCD_NO_GIT[@]}"}; do rmdir "$i/.git" 2>/dev/null; done   # mount point left by Docker
+  for i in ${OCD_ROOTS[@]+"${!OCD_ROOTS[@]}"}; do
+    ocd_git_check "${OCD_ROOTS[$i]}" "$OCD_STATE" "$OCD_BEFORE/$i"
+  done
+  rm -rf "$OCD_BEFORE"
 }
 
 # Editor bridge, host side. The container (ocd-editor) drops a copy plus <name>.req
@@ -585,11 +780,26 @@ YAML
     [[ -n "$GE" ]] && GIT_ENV+=(-e "GIT_AUTHOR_EMAIL=$GE" -e "GIT_COMMITTER_EMAIL=$GE")
   fi
 
-  # Read-only .git/config and hooks, so git on the host never runs code the agent planted
-  local p
+  # Git guard: git on the host must never run code the agent planted. OCD_* are globals:
+  # ocd_cleanup needs them at exit, and compares with the state from before the session.
+  local pname="${PROJECT##*/}"            # basename, without the subprocess
+  pname="${pname//[^a-zA-Z0-9_.-]/-}"     # Docker names allow only [a-zA-Z0-9_.-]
+  OCD_CONTAINER="opencode-$pname-$$"
+  OCD_STATE="$STATE" OCD_EDIT="" OCD_BRIDGE_PID="" OCD_ROOTS=() OCD_NO_GIT=()
+  OCD_BEFORE="$(mktemp -d)"
+  trap ocd_cleanup EXIT
+  local p EMPTY="$STATE/empty"
+  mkdir -p "$EMPTY"
+  ocd_git_snapshot "$PROJECT" > "$OCD_BEFORE/0"
+  OCD_ROOTS+=("$PROJECT")
   while IFS= read -r p; do
-    MOUNTS+=(-v "$p:/work/${p#"$PROJECT"/}:ro")
-  done < <(ocd_git_guard "$PROJECT")
+    MOUNTS+=(-v "$p")
+    if [[ "$p" == "$EMPTY:"* ]]; then
+      OCD_NO_GIT+=("$PROJECT")
+      echo "Note: $PROJECT has no git repo of its own, and one cannot be created from the container." >&2
+      echo "      Want one? Run git init there on this machine and start ocd again." >&2
+    fi
+  done < <(ocd_git_guard "$PROJECT" /work "$EMPTY")
 
   # Extra folders (--mount); a writable one gets the same git guard as the project
   local src dst mode safe=1
@@ -600,9 +810,12 @@ YAML
     safe=$((safe + 1))
     echo "Mounted: $src -> $dst ($mode)" >&2
     [[ "$mode" == rw ]] || continue
+    ocd_git_snapshot "$src" > "$OCD_BEFORE/${#OCD_ROOTS[@]}"
+    OCD_ROOTS+=("$src")
     while IFS= read -r p; do
-      MOUNTS+=(-v "$p:$dst/${p#"$src"/}:ro")
-    done < <(ocd_git_guard "$src")
+      MOUNTS+=(-v "$p")
+      if [[ "$p" == "$EMPTY:"* ]]; then OCD_NO_GIT+=("$src"); fi
+    done < <(ocd_git_guard "$src" "$dst" "$EMPTY")
   done <<< "$EXTRA_MOUNTS"
   GIT_ENV+=(-e "GIT_CONFIG_COUNT=$safe")
 
@@ -621,14 +834,13 @@ YAML
   local EDITOR_ENV=()
   if command -v code >/dev/null; then
     ocd_clean_stale_edit "$STATE"
-    EDIT="$STATE/edit/$$"
-    mkdir -p "$EDIT"
-    : > "$EDIT/.alive"   # fresh at once, so a concurrent ocd does not clean this folder as stale
-    ocd_bridge_loop "$EDIT" </dev/null &
-    BRIDGE_PID=$!
-    disown "$BRIDGE_PID"   # no "Terminated" message on exit
-    trap 'kill "$BRIDGE_PID" 2>/dev/null; rm -rf "$EDIT"' EXIT
-    MOUNTS+=(-v "$EDIT:/oc/edit")
+    OCD_EDIT="$STATE/edit/$$"
+    mkdir -p "$OCD_EDIT"
+    : > "$OCD_EDIT/.alive"   # fresh at once, so a concurrent ocd does not clean this folder as stale
+    ocd_bridge_loop "$OCD_EDIT" </dev/null &
+    OCD_BRIDGE_PID=$!
+    disown "$OCD_BRIDGE_PID"   # no "Terminated" message on exit
+    MOUNTS+=(-v "$OCD_EDIT:/oc/edit")
     EDITOR_ENV=(-e EDITOR=ocd-editor -e VISUAL=ocd-editor)
   fi
 
@@ -646,13 +858,11 @@ YAML
   while IFS= read -r a; do PROXY_ARGS+=("$a"); done < <(ocd_proxy_args "$PROXY")
   MOUNTS+=(-v "$DDIR/proxy/entrypoint:/oc/entrypoint:ro")
 
-  local pname="${PROJECT##*/}"            # basename, without the subprocess
-  pname="${pname//[^a-zA-Z0-9_.-]/-}"     # Docker names allow only [a-zA-Z0-9_.-]
   # Project in the terminal title; the env var below stops the TUI from
   # overwriting it with its own title updates.
   ocd_set_title "$PROJECT"
   docker run --rm -it \
-    --name "opencode-$pname-$$" \
+    --name "$OCD_CONTAINER" \
     --network "$NET" \
     "${MOUNTS[@]}" \
     "${GIT_ENV[@]}" \
@@ -672,4 +882,5 @@ YAML
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   main "$@"
+  exit $?   # bash reads this file while it runs: never continue in a version edited meanwhile
 fi
