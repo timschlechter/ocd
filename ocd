@@ -64,15 +64,32 @@ ocd_set_title() {
   printf '\033]0;OCD %s\007' "$p"
 }
 
+# True when folder $1 (absolute) is folder $2 or lies inside it. Compares the folders
+# themselves (-ef), not the text: macOS ignores case, so ~/Code and ~/code are the same.
+ocd_within() {
+  local p="$1"
+  until [[ "$p" -ef "$2" ]]; do
+    [[ "$p" == */* && "$p" != "/" ]] || return 1
+    p="$(dirname "$p")"
+  done
+}
+
 # Refuse project folders that would expose far too much: the home folder
 # itself, any of its ancestors (/Users), its dot folders (~/.ssh, ~/.m2) and
 # the filesystem root. Symlinks are resolved first, so a link that points at
 # a sensitive folder is caught too. $2 says what the folder is for, in the message.
 ocd_check_project() {
-  local p h what="${2:-a project folder}"
+  local p h q broad="" what="${2:-a project folder}"
   p="$(cd "$1" 2>/dev/null && pwd -P)" || p="$1"
   h="$(cd "$HOME" 2>/dev/null && pwd -P)" || h="$HOME"   # resolve both: on macOS /var -> /private/var
-  if [[ "$p" == "$h" || "$p" == "/" || "$h" == "$p"/* || "$p" == "$h"/.* ]]; then
+  if [[ "$p" == "/" ]] || ocd_within "$h" "$p"; then broad=1; fi
+  # In a dot folder of home: some part of the path starts with a dot and has home as parent
+  q="$p"
+  while [[ "$q" == /?* ]]; do
+    if [[ "${q##*/}" == .* && "$(dirname "$q")" -ef "$h" ]]; then broad=1; fi
+    q="${q%/*}"
+  done
+  if [[ -n "$broad" ]]; then
     echo "Refusing: $1 is too broad as $what." >&2
     return 1
   fi
@@ -116,11 +133,11 @@ ocd_extra_mounts() {
       return 1
     fi
     if [[ "$mode" == rw ]]; then
-      if [[ "$dir/" == "$project"/* || "$project/" == "$dir"/* ]]; then
+      if ocd_within "$dir" "$project" || ocd_within "$project" "$dir"; then
         echo "Refusing: $dir overlaps the project folder, mount it without :rw." >&2
         return 1
       fi
-      if [[ "$dir/" == */.git/* ]]; then
+      if [[ "$dir/" == */.[gG][iI][tT]/* ]]; then
         echo "Refusing: $dir is inside a .git folder, mount it without :rw." >&2
         return 1
       fi

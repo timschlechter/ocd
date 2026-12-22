@@ -643,6 +643,23 @@ start_ocd() {  # start_ocd [--inspect], with fake docker and open; run line ends
   done
 }
 
+@test "refusals also hold for a path in different letter case" {
+  mkdir -p "$TMP/home/.ssh" "$TMP/home/code/app" "$TMP/home/lib/.git"
+  [ -d "$TMP/HOME" ] || skip "file system is case-sensitive"
+  HOME="$TMP/home"
+  for d in HOME HOME/.ssh home/.SSH; do
+    run ocd_check_project "$TMP/$d"
+    [ "$status" -eq 1 ]
+  done
+  run ocd_check_project "$TMP/HOME/code/app"
+  [ "$status" -eq 0 ]
+  for d in Code code/App Lib/.GIT; do
+    run ocd_extra_mounts "$HOME/code/app" "$HOME/$d:rw"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"without :rw"* ]]
+  done
+}
+
 @test "--mount: folders reach docker run, writable repos keep the git guard" {
   mkdir -p "$TMP/lib"
   new_repo "$TMP/rw"
